@@ -1,0 +1,45 @@
+# rffm-data-pipeline
+
+Data ingestion, validation & preprocessing for the **River Flow & Flood Modelling (RFFM) Platform**.
+
+## Role in the platform
+
+Every simulation is only as good as its inputs. This component turns heterogeneous source data into
+clean, validated, model-ready datasets:
+
+- **Ingest** river networks, cross-sections, gauge time series and boundary conditions from GeoJSON, NetCDF and CSV.
+- **Validate** against shared schemas (CRS, units, topology, time-series continuity) and reject or flag bad records.
+- **Preprocess** DEMs, bathymetry and roughness rasters (reprojection, clipping, burning channels, resampling).
+- **Store** raw and processed geospatial data in PostGIS, versioned so every model run is reproducible.
+
+Outputs are consumed by [rffm-simulation-engine](https://github.com/AliSafari-IT/rffm-simulation-engine)
+(model inputs) and [rffm-backend-api](https://github.com/AliSafari-IT/rffm-backend-api) (dataset catalogue).
+
+## Getting started
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+ruff check . && pytest
+```
+
+Large data files are git-ignored; put them under `data/raw/` locally or in object storage.
+
+## Platform components
+
+| Repository | Role |
+|---|---|
+| [rffm-data-pipeline](https://github.com/AliSafari-IT/rffm-data-pipeline) | Data ingestion, validation & preprocessing |
+| [rffm-simulation-engine](https://github.com/AliSafari-IT/rffm-simulation-engine) | Hydraulic model execution & orchestration |
+| [rffm-backend-api](https://github.com/AliSafari-IT/rffm-backend-api) | Scenario management, job queuing & result storage |
+| [rffm-frontend-ui](https://github.com/AliSafari-IT/rffm-frontend-ui) | Web-based visualization & user interface |
+
+Planning happens on the [RFFM Platform Roadmap](https://github.com/users/AliSafari-IT/projects) board.
+Work is grouped into four milestones: Phase 1 (Prototype & Pilot), Phase 2 (Productionize Core Platform),
+Phase 3 (Expand & Enhance) and Phase 4 (Operationalize & Scale).
+
+## Contributing
+
+- Branch from `main`, open a pull request, and reference the issue with `Closes #<n>` so the roadmap board moves it automatically.
+- Open PRs as **draft** while work is in progress (board: *In Progress*); mark them *Ready for review* when done (board: *In Review*). Merging moves the issue to *Done*.
+- Label issues with one `priority:`, one `type:` and one `component:` label, and a Phase milestone.
