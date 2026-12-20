@@ -1,0 +1,80 @@
+"""What a model recipe declares and receives."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, ClassVar
+
+from ..grid import Grid
+from ..terrain import TerrainMaps
+
+
+@dataclass
+class RecipeInputs:
+    terrain: TerrainMaps
+    landuse: Grid | None
+    soil: Grid | None
+    options: dict[str, Any]
+    table_dirs: list[Path] = field(default_factory=list)
+
+
+@dataclass
+class RecipeOutput:
+    """Maps for the model (``maps``) and helpful intermediates (``intermediate``)."""
+
+    maps: dict[str, Grid]
+    intermediate: dict[str, Grid] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    tables: dict[str, str] = field(default_factory=dict)  # table name -> path used
+
+
+class Recipe:
+    """A model's map recipe: the maps it needs, its lookup tables and formulas."""
+
+    name: ClassVar[str] = ""
+    #: Maps the recipe always writes, as file stems.
+    maps: ClassVar[tuple[str, ...]] = ()
+    needs_landuse: ClassVar[bool] = False
+    needs_soil: ClassVar[bool] = False
+
+    def build(self, inputs: RecipeInputs) -> RecipeOutput:  # pragma: no cover - interface
+        raise NotImplementedError
+
+
+def terrain_maps(t: TerrainMaps) -> dict[str, Grid]:
+    """The generic terrain products, under model-neutral names."""
+    out = {
+        "elevation": t.float_grid(t.elevation),
+        "mask": t.int_grid(t.mask.astype(int)),
+        "flowdir": t.int_grid(t.flow_direction),
+        "flowacc": t.float_grid(t.accumulation),
+        "streamnet": t.int_grid(t.streams.astype(int)),
+        "streamorder": t.int_grid(t.stream_order),
+        "link": t.int_grid(t.links),
+        "watershed": t.int_grid(t.subcatchments),
+        "slope": t.float_grid(t.slope),
+    }
+    for key, values in t.thiessen.items():
+        out[f"thiessen_{key}"] = t.int_grid(values)
+    return out
+
+
+class TerrainOnly(Recipe):
+    """No model: write the generic terrain products only."""
+
+    name = "none"
+    maps = (
+        "elevation",
+        "mask",
+        "flowdir",
+        "flowacc",
+        "streamnet",
+        "streamorder",
+        "link",
+        "watershed",
+        "slope",
+    )
+
+    def build(self, inputs: RecipeInputs) -> RecipeOutput:
+        return RecipeOutput(maps=terrain_maps(inputs.terrain))

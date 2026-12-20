@@ -1,0 +1,104 @@
+"""GeoTIFF exchange with the GIS tools (GDAL Python bindings, present in the QGIS image)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from .grid import NODATA, Grid, Lattice
+
+
+def _gdal():
+    try:
+        from osgeo import gdal, osr
+    except ImportError as exc:  # pragma: no cover - only outside the QGIS image
+        raise RuntimeError("GDAL Python bindings are needed: run in the QGIS Docker image") from exc
+    gdal.UseExceptions()
+    return gdal, osr
+
+
+def write_tif(path: str | Path, grid: Grid, crs: str | None = None) -> Path:
+    """Write ``grid`` as a single-band GeoTIFF (Float64, or Int32 for int grids)."""
+    gdal, osr = _gdal()
+    lat = grid.lattice
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dtype = gdal.GDT_Int32 if grid.is_int else gdal.GDT_Float64
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), lat.ncols, lat.nrows, 1, dtype)
+    top = lat.yll + lat.nrows * lat.cellsize
+    ds.SetGeoTransform((lat.xll, lat.cellsize, 0.0, top, 0.0, -lat.cellsize))
+    if crs:
+        srs = osr.SpatialReference()
+        srs.SetFromUserInput(crs)
+        ds.SetProjection(srs.ExportToWkt())
+    band = ds.GetRasterBand(1)
+    band.SetNoDataValue(NODATA)
+    if grid.is_int:
+        band.WriteArray(np.where(grid.valid, grid.data, NODATA).astype(np.int32))
+    else:
+        band.WriteArray(np.where(np.isnan(grid.data), NODATA, grid.data))
+    band.FlushCache()
+    ds = None
+    return path
+
+
+def read_tif(path: str | Path, lattice: Lattice) -> np.ndarray:
+    """Read band 1 as float64 with NaN for nodata; it must lie on ``lattice``."""
+    gdal, _ = _gdal()
+    ds = gdal.Open(str(path))
+    if (ds.RasterYSize, ds.RasterXSize) != lattice.shape:
+        raise ValueError(f"{path}: {ds.RasterYSize}x{ds.RasterXSize}, expected {lattice.shape}")
+    band = ds.GetRasterBand(1)
+    arr = band.ReadAsArray().astype(np.float64)
+    nd = band.GetNoDataValue()
+    if nd is not None:
+        arr[arr == nd] = np.nan
+    ds = None
+    return arr
+
+
+def read_any(path: str | Path) -> Grid:
+    """Read any GDAL raster as a float :class:`Grid` (used for non-ASCII base maps)."""
+    gdal, _ = _gdal()
+    ds = gdal.Open(str(path))
+    gt = ds.GetGeoTransform()
+    if gt[2] or gt[4] or abs(abs(gt[5]) - gt[1]) > 1e-9 * gt[1]:
+        raise ValueError(f"{path}: needs square, north-up cells")
+    lat = Lattice(ds.RasterXSize, ds.RasterYSize, gt[0], gt[3] + gt[5] * ds.RasterYSize, gt[1])
+    band = ds.GetRasterBand(1)
+    arr = band.ReadAsArray().astype(np.float64)
+    nd = band.GetNoDataValue()
+    if nd is not None:
+        arr[arr == nd] = np.nan
+    ds = None
+    return Grid(arr, lat)
+
+
+def vector_points(path: str | Path, field: str | None) -> list[tuple[float, float, int]]:
+    """(x, y, value) of every point; value from ``field`` or 1..N in file order."""
+    gdal, _ = _gdal()
+    from osgeo import ogr
+
+    ds = ogr.Open(str(path))
+    if ds is None:
+        raise ValueError(f"cannot open vector layer {path}")
+    layer = ds.GetLayer(0)
+    names = [
+        layer.GetLayerDefn().GetFieldDefn(i).GetName()
+        for i in range(layer.GetLayerDefn().GetFieldCount())
+    ]
+    use = None
+    if field:
+        lower = {n.lower(): n for n in names}
+        use = lower.get(field.lower())
+    out = []
+    for n, feat in enumerate(layer, start=1):
+        geom = feat.GetGeometryRef()
+        if geom is None:
+            continue
+        pt = geom.Centroid() if geom.GetGeometryName() != "POINT" else geom
+        value = int(feat.GetField(use)) if use else n
+        out.append((pt.GetX(), pt.GetY(), value))
+    ds = None
+    return out

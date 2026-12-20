@@ -1,0 +1,35 @@
+# project1 regression: rebuild the maps of the ArcView WetSpa project and compare them
+# with its ArcView/Ascii grids. project1 is private: scripts/regress-project1.sh mounts it
+# read-only at /project1 and writes outputs outside the repository.
+#
+# Options as ArcView ran them, read from the project's Spatial Analyst log
+# (ArcView/log, last run, July 2018).
+[project]
+name = "project1"
+model = "wetspa"
+
+[inputs]
+elevation = "/project1/ArcView/Data/elevation.asc"
+landuse = "/project1/ArcView/Data/landuse.asc"
+soil = "/project1/ArcView/Data/soil.asc"
+
+[inputs.stations]
+p = "/project1/ArcView/stations/Precip.shp"
+e = "/project1/ArcView/stations/pet.shp"
+
+[terrain]
+fill = "wangliu"
+stream_threshold = 10            # SETNULL(flowacc LT 10, 1)
+subcatchment_threshold = 80000   # SETNULL(flowacc LT 80000, 1) -> STREAMLINK, WATERSHED
+min_slope = 0.01                 # CON(slope LT 0.01, 0.01, slope)
+station_id_field = "NR1"         # Thiessen grids hold the station column 1..7
+
+[wetspa]
+tables = "/project1/ArcView/Table"
+radius_frequency = "T2"          # 0.05 * POW(A, 0.48)
+landuse_manning_divisor = 1000.001   # this project's script divided by 1000.001
+channel_manning = { method = "interpolate", lowest_order = 0.5, highest_order = 0.025 }
+velocity_limits = [0.005, 3.0]
+impervious = 0.3
+urban_classes = [13]
+initial_moisture = { min_saturation = 0.0 }

@@ -44,3 +44,8 @@ data/processed/
 *.prj
 *.cpg
 *.zarr/
+
+# Map-preparation outputs (derived data never goes in git)
+examples/*/maps/
+regression-output/
+out/

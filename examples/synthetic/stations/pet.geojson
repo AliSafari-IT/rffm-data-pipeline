@@ -1,0 +1,39 @@
+{
+ "type": "FeatureCollection",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::32631"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "ID": 1001,
+    "NR1": 1
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     500900.0,
+     4501800.0
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "ID": 1002,
+    "NR1": 2
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     500500.0,
+     4500300.0
+    ]
+   }
+  }
+ ]
+}
