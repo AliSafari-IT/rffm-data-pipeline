@@ -1,7 +1,9 @@
 """A small synthetic basin for tests and CI (no real data needed).
 
 A valley draining south, with two side valleys, a few pits to fill and a flat reach,
-nodata corners, five land-use and three soil classes, and three stations.
+nodata corners, five land-use and three soil classes, and three stations; plus a month
+of synthetic station series (hourly rain, daily PET, 3-hourly temperature, hourly
+discharge, each in another layout and with gaps) for the forcing tables.
 """
 
 from __future__ import annotations
@@ -40,6 +42,34 @@ min_slope = 0.01
 [wetspa]
 radius_frequency = "T2"
 initial_moisture = { min_saturation = 0.2 }
+
+# Forcing tables: rffm-maps forcing examples/synthetic
+[forcing]
+dt_hours = 24
+start = "2001-01-01"
+end = "2001-01-31"
+
+[forcing.precipitation]          # hourly totals, one row per value; a gap at station 1002
+series = "series/precip_hourly.csv"
+layout = "long"
+missing_values = [-9999]
+
+[forcing.pet]                    # daily, one column per station; a missing day at 1002
+series = "series/pet_daily.csv"
+layout = "wide"
+
+[forcing.temperature]            # 3-hourly means, one file per station, stamped at the start
+series = "series/temperature"
+layout = "files"
+stations = "stations/pet.geojson"
+timestamp = "start"
+min_coverage = 0.75
+
+[[forcing.discharge]]            # hourly, at the outlet; two days missing
+name = "outlet"
+series = "series/discharge_hourly.csv"
+layout = "wide"
+station = "Q_outlet"
 """
 
 
@@ -105,5 +135,66 @@ def write_basin(folder: str | Path, seed: int = 7) -> Path:
         path = folder / "stations" / f"{name}.geojson"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(fc, indent=1) + "\n")
+    write_series(folder / "series", seed)
     (folder / "maps.toml").write_text(CONFIG)
     return folder
+
+
+def write_series(folder: Path, seed: int = 7) -> None:
+    """A month (January 2001) of station series in four layouts, with gaps."""
+    rng = np.random.default_rng(seed)
+    folder.mkdir(parents=True, exist_ok=True)
+    hours = np.arange(
+        np.datetime64("2001-01-01T01:00"), np.datetime64("2001-02-01T01:00"), np.timedelta64(1, "h")
+    )
+    n = hours.size
+
+    # Rain: storms of a few hours, wetter in the north; hourly totals stamped at the end.
+    storm = np.zeros(n)
+    for start in rng.choice(n - 12, size=9, replace=False):
+        storm[start : start + rng.integers(3, 12)] += rng.gamma(2.0, 0.8)
+    lines = ["station,time,value"]
+    for sid, factor in ((1001, 1.2), (1002, 1.0), (1003, 0.8)):
+        rain = np.round(storm * factor * rng.uniform(0.7, 1.3, n), 1)
+        if sid == 1002:
+            rain[200:230] = -9999  # station down for 30 hours
+        for t, v in zip(hours, rain, strict=True):
+            lines.append(f"{sid},{str(t).replace('T', ' ')},{v:g}")
+    (folder / "precip_hourly.csv").write_text("\n".join(lines) + "\n")
+
+    # PET: daily totals, one column per station; day 10 missing at 1002.
+    days = np.arange(np.datetime64("2001-01-01"), np.datetime64("2001-02-01"))
+    base = 0.6 + 0.3 * np.sin(np.arange(days.size) / 5.0)
+    lines = ["date,1001,1002"]
+    for i, d in enumerate(days):
+        a = base[i] + rng.normal(0, 0.05)
+        b = "" if i == 9 else f"{base[i] * 1.1 + rng.normal(0, 0.05):.2f}"
+        lines.append(f"{d},{a:.2f},{b}")
+    (folder / "pet_daily.csv").write_text("\n".join(lines) + "\n")
+
+    # Temperature: 3-hourly means stamped at the start of their interval.
+    three = np.arange(np.datetime64("2001-01-01T00:00"), np.datetime64("2001-02-01T00:00"),
+                      np.timedelta64(3, "h"))  # fmt: skip
+    daily = 2.0 + 4.0 * np.sin(np.arange(three.size) * 2 * np.pi / 8 - 2.0)
+    tdir = folder / "temperature"
+    tdir.mkdir(exist_ok=True)
+    for sid, offset in ((1001, 0.0), (1002, -1.5)):
+        temp = daily + offset + rng.normal(0, 0.3, three.size)
+        lines = ["time;temp_c"]
+        for i, (t, v) in enumerate(zip(three, temp, strict=True)):
+            if sid == 1002 and i in (40, 41):  # two readings of day 6 missing
+                v = float("nan")
+            lines.append(f"{str(t).replace('T', ' ')};{'' if np.isnan(v) else f'{v:.1f}'}")
+        (tdir / f"{sid}.csv").write_text("\n".join(lines) + "\n")
+
+    # Discharge: hourly at the outlet, recession with storm peaks; days 20-21 missing.
+    q = np.empty(n)
+    level = 0.8
+    for i in range(n):
+        level = 0.97 * level + 0.03 * 0.5 + 0.04 * storm[i]
+        q[i] = level
+    lines = ["time,Q_outlet"]
+    for i, (t, v) in enumerate(zip(hours, q, strict=True)):
+        missing = 19 * 24 <= i < 21 * 24
+        lines.append(f"{str(t).replace('T', ' ')},{'NA' if missing else f'{v:.3f}'}")
+    (folder / "discharge_hourly.csv").write_text("\n".join(lines) + "\n")

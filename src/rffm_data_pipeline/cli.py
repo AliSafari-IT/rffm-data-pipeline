@@ -1,4 +1,4 @@
-"""Command line: ``rffm-maps prepare | compare | synthetic | tables | qgis-plugin``."""
+"""Command line: ``rffm-maps prepare | forcing | compare | synthetic | tables | qgis-plugin``."""
 
 from __future__ import annotations
 
@@ -21,6 +21,20 @@ def _prepare(args: argparse.Namespace) -> int:
         print(f"  {name}.asc")
     if result.intermediate:
         print(f"  intermediate/: {', '.join(sorted(result.intermediate))}")
+    return 0
+
+
+def _forcing(args: argparse.Namespace) -> int:
+    from .forcing import build_forcing
+
+    result = build_forcing(args.project, args.output)
+    print(f"{len(result.tables)} forcing tables written to {result.output_dir}")
+    for name, info in result.report["tables"].items():
+        if info["variable"] == "discharge":
+            print(f"  {name}: {info['missing_steps']} of {result.report['steps']} steps missing")
+            continue
+        filled = sum(sum(c["filled"].values()) for c in info["columns"])
+        print(f"  {name}: {len(info['columns'])} stations, {filled} step value(s) filled")
     return 0
 
 
@@ -96,6 +110,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep-work", action="store_true", help="keep the GIS work files")
     s.set_defaults(func=_prepare)
 
+    s = sub.add_parser("forcing", help="build the station tables (P, PET, T, Q) of a project")
+    s.add_argument("project", help="project folder with maps.toml ([forcing]), or the TOML file")
+    s.add_argument("-o", "--output", help="output folder (default: [forcing] output_dir)")
+    s.set_defaults(func=_forcing)
+
     s = sub.add_parser("compare", help="compare derived maps with reference maps")
     s.add_argument("new", help="folder of derived maps")
     s.add_argument("reference", help="folder of reference maps (same names)")
@@ -132,7 +151,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     level = logging.WARNING - 10 * min(args.verbose, 2)
     logging.basicConfig(level=level, format="%(levelname)s %(name)s: %(message)s")
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (ValueError, OSError) as exc:
+        if args.verbose:
+            raise
+        print(f"rffm-maps: error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":  # pragma: no cover
