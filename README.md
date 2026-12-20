@@ -15,6 +15,19 @@ clean, validated, model-ready datasets:
 Outputs are consumed by [rffm-simulation-engine](https://github.com/AliSafari-IT/rffm-simulation-engine)
 (model inputs) and [rffm-backend-api](https://github.com/AliSafari-IT/rffm-backend-api) (dataset catalogue).
 
+## Map preparation
+
+`rffm-maps` derives every spatial map a hydrological model needs (filled DEM, flow
+direction, streams, subcatchments, slope, Thiessen grids, and per model the parameter
+maps; WetSpa first) from elevation, land use, soil and station points, with QGIS
+processing run headless in Docker. See [docs/map-preparation.md](docs/map-preparation.md).
+
+```bash
+docker build -f docker/Dockerfile -t rffm-data-pipeline .
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+  rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
+```
+
 ## Getting started
 
 ```bash

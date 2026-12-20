@@ -77,12 +77,13 @@ def main(arcview: Path, report: Path) -> None:
 
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        # Flow direction from ArcView's filled DEM (QGIS Wang & Liu on an already
-        # filled DEM only resolves flats and picks the steepest neighbour).
-        filled_grid = dem.with_data(fill)
-        _, ours = fill_and_direction(q, filled_grid, "wangliu", work, None)
+        # Flow direction from ArcView's filled DEM: ArcInfo rules (the default), and
+        # the directions of QGIS Wang & Liu, which on a filled DEM only resolves flats.
+        arcinfo = np.where(valid, d8.esri_flow_direction(fill, valid), np.nan)
+        rows.append(compare_arrays("flowdir (ArcInfo rules)", arcinfo, fdir))
+        _, ours = fill_and_direction(q, dem.with_data(fill), "wangliu", work, None)
         ours = np.where(valid, ours, np.nan).astype(float)
-        rows.append(compare_arrays("flowdir (Wang & Liu on ESRI fill)", ours, fdir))
+        rows.append(compare_arrays("flowdir (QGIS Wang & Liu)", ours, fdir))
 
         net = d8.build_network(np.nan_to_num(fdir).astype(np.int64), valid)
         acc = d8.flow_accumulation(net)
