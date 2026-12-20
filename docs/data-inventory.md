@@ -1,0 +1,160 @@
+# Data inventory
+
+Stage 2 of the [RFFM roadmap](https://github.com/AliSafari-IT/rffm-wetspa#project-roadmap).
+This file lists every dataset the models need: what it is, where it comes from, its
+resolution, period, licence and access, and whether the pipeline can already turn it
+into model inputs. The last section lists the gaps.
+
+The WetSpa inputs themselves (grids, station tables, configuration) are specified in
+rffm-wetspa [`docs/io-spec.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/io-spec.md).
+Map preparation is described in [map-preparation.md](map-preparation.md) and the station
+tables in [forcing.md](forcing.md).
+
+Status codes used below:
+
+| Code | Meaning |
+|---|---|
+| **have** | Data in hand and handled by the pipeline |
+| **raw** | Data in hand, but the pipeline doesn't read it yet |
+| **listed** | Source known, not downloaded yet |
+| **gap** | No source chosen yet |
+| **n/a** | Not needed for this basin |
+
+## What the models need
+
+### Hydrological model (WetSpa)
+
+| Group | Dataset | Used for | Pipeline step |
+|---|---|---|---|
+| Terrain | DEM | Filled DEM, flow direction and accumulation, streams, subbasins, slope, travel times (`t0_h`, `delta_h`, `t0_s`, `delta_s`) | `rffm-maps prepare` |
+| Terrain | Outlet and gauge locations | Pour points for the subbasins (each gauge sits at a subbasin outlet) | `rffm-maps prepare` |
+| Land | Land use / land cover | Root depth, interception (via LAI), depression storage, runoff coefficient, Manning's n | `rffm-maps prepare` + lookup tables |
+| Land | Imperviousness (optional) | `imperviousness.asc`, corrected mode only | not yet |
+| Land | LAI (optional) | Interception capacity; WetSpa defaults to LAI per land-use class | lookup table |
+| Soil | Soil texture classes | Porosity, field capacity, wilting point, residual moisture, conductivity, pore index | `rffm-maps prepare` + lookup tables |
+| Climate | Precipitation (stations or grids) | `P.txt`, `thiessen_p.asc` | `rffm-maps forcing` (stations); grids not yet (rffm-wetspa#7) |
+| Climate | PET, or air temperature to compute it | `PET.txt`, `thiessen_e.asc` | `rffm-maps forcing` (Hargreaves, Oudin, Hamon from T) |
+| Climate | Air temperature | `T.txt`, only with snow (`k_snow ≥ 0`) or to compute PET | `rffm-maps forcing` |
+| Flow | Observed discharge at the outlet and interior gauges | `Q.txt`, `Q_<gauge>.txt`; calibration and evaluation | `rffm-maps forcing` |
+
+### Hydraulic models (later, rffm-simulation-engine#1)
+
+| Group | Dataset | Used for |
+|---|---|---|
+| Terrain | High-resolution DEM or LiDAR (1–5 m) | Floodplain geometry, inundation maps |
+| Channel | Bathymetry or surveyed cross-sections | Channel geometry under the water line |
+| Channel | Roughness (Manning's n) for channel and floodplain | Friction; first guess from land use |
+| Structures | Bridges, weirs, dikes | Hydraulic controls |
+| Boundaries | Inflow hydrographs | From WetSpa (`gauges.csv`) |
+| Validation | Observed water levels, flood extents | Hydraulic calibration |
+
+## Test basin: project1
+
+A real catchment with an existing ArcView WetSpa project. The data are private and are
+never committed. The regressions mount them read-only
+(`scripts/regress-project1.sh`, `regression/forcing_project1.py`). Grid and period
+details are from rffm-wetspa [`docs/benchmarks.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/benchmarks.md).
+
+| Dataset | Source | Resolution | Period | Licence / access | Status |
+|---|---|---|---|---|---|
+| DEM | `ArcView/Data/elevation.asc` | 30 m, 2188 × 1608 cells; 1,798 km² active | static | Private | **have**: maps rebuilt and checked against ArcView |
+| Land use | `ArcView/Data/landuse.asc` + project `.dbf` tables | 30 m | static, year unknown | Private | **have** |
+| Soil texture | `ArcView/Data/soil.asc` + project `.dbf` tables | 30 m | static | Private | **have** |
+| Precipitation | 7 stations (`ArcView/stations/Precip.shp`); tables `P.txt` and `P_2.txt` | daily | 1999–2009 and 2010–2014 | Private | **have**, but only as WetSpa tables. There are no raw series, so QA/QC (#9) has to work on the tables |
+| PET | 7 stations (`pet.shp`); `PET.txt`, `PET_2.txt` | daily | 1999–2014 | Private | **have** (tables only; method of computation unknown) |
+| Air temperature | none | — | — | — | **n/a** for now (no snow); a **gap** for computing PET ourselves |
+| Discharge at the outlet | `Q.txt`, `Q_2.txt` | daily | 1999–2014 | Private | **have** (tables only; gauge name and agency not recorded) |
+| Interior gauges | none | — | — | — | **gap**: needed for nested validation (rffm-wetspa#11) |
+| Imperviousness, LAI maps | none | — | — | — | **gap** (optional; land-use tables are used instead) |
+| Hydraulic data | none | — | — | — | **gap** |
+
+Notes:
+
+* The CRS of the ArcView grids is not recorded in the project. The `.asc` files carry no
+  projection, so outputs inherit none. It should be written down with the basin data
+  before any new layer (radar, satellite) is aligned to it (#9).
+* With 14 subbasins delineated by a flow-accumulation threshold, not at gauges,
+  project1 has one gauge only: the outlet.
+
+## Test basin: DMIP2 Oklahoma
+
+The second Distributed Model Intercomparison Project (NWS Office of Water Prediction)
+basins in Oklahoma, Arkansas and Missouri. This is the testbed of Ali's thesis and
+papers (rffm-wetspa [`docs/science-roadmap.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/science-roadmap.md),
+package 8). Data index: <https://www.weather.gov/owp/oh_hrl_dmip_2_data_link>. Basins,
+gauges and periods are from the
+[DMIP 2 modelling instructions for the Oklahoma basins](https://www.weather.gov/media/owp/oh/hrl/docs/ok_modeling_instructions.pdf).
+
+### Gauges
+
+| DMIP2 id | USGS id | Name | Area (km²) | Role |
+|---|---|---|---|---|
+| talo2 | 07196500 | Illinois R. near Tahlequah, OK | 2484 | outlet |
+| sloa4 | 07195430 | Illinois R. south of Siloam Springs, AR | 1489 | outlet |
+| eldo2 | 07197000 | Baron Fork at Eldon, OK | 795 | outlet |
+| tifm7 | 07189000 | Elk R. near Tiff City, MO | 2258 | outlet |
+| bluo2 | 07332500 | Blue R. near Blue, OK | 1233 | outlet |
+| wtto2 | 07195500 | Illinois R. near Watts, OK | 1645 | interior |
+| savoy | 07194800 | Illinois R. at Savoy, AR | 433 | interior |
+| knso2 | 07196000 | Flint Cr. near Kansas, OK | 285 | interior |
+| peach | 07196973 | Peacheater Cr. at Christie, OK | 65 | interior |
+| dutch | 07196900 | Baron Fork at Dutch Mills, AR | 105 | interior |
+| caves | 07194880 | Osage Cr. near Cave Springs, AR | 90 | interior |
+| elmsp | 07195000 | Osage Cr. near Elm Springs, AR | 337 | interior |
+| sprin | 07195800 | Flint Cr. at Springtown, AR | 37 | interior |
+| wsilo | 07195865 | Sager Cr. near West Siloam Springs, OK | 49 | interior |
+| powel | 07188653 | Big Sugar Cr. near Powell, MO | 365 | interior |
+| lanag | 07188885 | Indian Cr. near Lanagan, MO | 619 | interior |
+| connr | 07332390 | Blue R. near Connerville, OK | 420 | interior |
+
+Periods: warm-up 1995-10-01 to 1996-09-30, calibration 1996-10-01 to 2002-09-30,
+verification 2002-10-01 to 2006-09-30. All times in GMT, hourly.
+
+### Datasets
+
+| Dataset | Source (DMIP2 data page) | Resolution | Period | Licence / access | Status |
+|---|---|---|---|---|---|
+| Precipitation | Multisensor (NEXRAD + gauge) grids from the ABRFC, hourly `xmrg` files in quarterly tar archives | HRAP grid (~4 km), hourly | 1996-01 to 2006-09 | US Government work, public | **listed**. Needs an `xmrg` reader and gridded forcing in the model (rffm-wetspa#7) |
+| PET | DMIP 1 monthly free-water-surface evaporation climatology, or NARR reanalysis | monthly / ~32 km | climatology / 1979– | Public | **listed** |
+| Energy forcing (T, radiation, wind) | DMIP2 energy forcing data (NARR-based) | ~hourly, gridded | 1996–2006 | Public | **listed**; only needed for snow or temperature-based PET |
+| Discharge | DMIP2 hourly USGS streamflow, text files (m³/s) | hourly, instantaneous | 1995-10 to 2006-09 | Public | **listed**. USGS instantaneous values online generally start in 2007, so the DMIP2 files are the source for this period |
+| DEM | DMIP2 DEM, plus flow directions and filled DEMs | 30 m (USGS NED) | static | Public | **listed** |
+| Basin boundaries | DMIP2 basin boundary files | vector | static | Public | **listed**; used to check our delineation |
+| Soils | SSURGO and STATSGO (the soil moisture experiment uses STATSGO) | 1:24,000 / 1:250,000 | static | Public (USDA NRCS) | **listed**. Needs a texture-class mapping to the WetSpa soil table |
+| Vegetation / land cover | DMIP2 vegetation data (UMD 1 km classes) | 1 km | static | Public | **listed**. Needs a class mapping to the WetSpa land-use table; NLCD 30 m is an alternative |
+| Channel cross-sections | DMIP2 cross-section and flow measurement data | points | various | Public | **listed**; the first hydraulic data we have |
+| Unit hydrographs | DMIP2 NWS unit hydrographs | per basin | static | Public | **listed**; reference for comparison only |
+
+The text of the DMIP2 pages could be read in December 2026, but the download links
+themselves could not be tested from the build environment. Checking them, and finding
+a mirror if they are dead, is the first step of #7.
+
+## Candidate sources for new (European) basins
+
+Not used yet. Listed so a new basin can start from open, Europe-wide data with known
+licences:
+
+| Dataset | Source | Resolution | Licence |
+|---|---|---|---|
+| DEM | Copernicus DEM GLO-30 | 30 m | Copernicus DEM licence (free) |
+| Land cover | CORINE Land Cover; ESA WorldCover | 100 m; 10 m | Copernicus open; CC BY 4.0 |
+| Imperviousness | Copernicus HRL Imperviousness | 10–20 m | Copernicus open |
+| Soil texture | SoilGrids 2.0; ESDAC European soil maps | 250 m; 500 m–1 km | CC BY 4.0; ESDAC terms |
+| Precipitation, temperature | E-OBS (stations, gridded); ERA5-Land | ~11 km daily; ~9 km hourly | ECA&D terms; Copernicus licence |
+| Radar rainfall | National services (e.g. RMI in Belgium) | ~1 km, 5 min | Varies, often on request |
+| Discharge | National and regional hydrometric services; GRDC | station | Varies |
+
+## Gaps
+
+| # | Gap | Basin | Blocks | Proposed action |
+|---|---|---|---|---|
+| 1 | No raw station series, only WetSpa tables | project1 | #9 QA/QC | Run QC on the tables. Ask the data owner for raw series if any are left |
+| 2 | CRS of the grids not recorded | project1 | #9 alignment | Find it from the project's origin and store it as a `.prj` with the basin data |
+| 3 | No interior discharge gauges | project1 | rffm-wetspa#11 nested validation | Use DMIP2 for nested validation |
+| 4 | No air temperature | project1 | Own PET, snow | Not needed now; add a station or reanalysis series if PET is recomputed |
+| 5 | DMIP2 download links unverified | DMIP2 | #7, rffm-wetspa#10 | Test them first in #7; find a mirror if needed |
+| 6 | No `xmrg` (HRAP) reader, no gridded forcing | DMIP2 | rffm-wetspa#7, #10 | Reader in the forcing stage; reproject HRAP to the model grid (#9) |
+| 7 | No soil and vegetation class mappings to the WetSpa tables | DMIP2 | rffm-wetspa#18 parameterization | Mapping tables as part of #18 |
+| 8 | No ingestion of NetCDF or GeoJSON | all | #2 | Needed once gridded or reanalysis data are used |
+| 9 | No bathymetry, roughness or high-resolution DEM | all | Hydraulic models (rffm-simulation-engine#1) | DMIP2 cross-sections first; decide per basin when hydraulics start |
+| 10 | Imperviousness and LAI maps not used | all | Optional | Copernicus HRL for European basins |
