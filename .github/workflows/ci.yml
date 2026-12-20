@@ -27,6 +27,35 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Test
-        run: pytest --cov --cov-report=term-missing
+        # Tests marked "qgis" need qgis_process and run in the map-preparation job.
+        run: pytest -m "not qgis" --cov --cov-report=term-missing
       - name: Build
         run: python -m pip wheel --no-deps -w dist .
+
+  map-preparation:
+    # The synthetic basin through the whole chain, in the official QGIS image.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (qgis/qgis:4.4.1 + this package)
+        run: docker build -f docker/Dockerfile -t rffm-data-pipeline:ci .
+      - name: QGIS and providers
+        run: |
+          docker run --rm --entrypoint qgis_process rffm-data-pipeline:ci --version | head -1
+          docker run --rm --entrypoint bash rffm-data-pipeline:ci -c \
+            'qgis_process list 2>/dev/null | grep -E "native:fillsinkswangliu|grass:r.fill.dir|gdal:slope|native:voronoipolygons|gdal:rasterize"'
+      - name: Tests in the image (incl. synthetic basin end to end)
+        run: >
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo
+          --entrypoint python3 rffm-data-pipeline:ci -m pytest -p no:cacheprovider -ra tests
+      - name: rffm-maps prepare examples/synthetic
+        run: |
+          mkdir -p out
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+            rffm-data-pipeline:ci prepare examples/synthetic -o out/synthetic
+          test -f out/synthetic/t0_h.asc && test -f out/synthetic/thiessen_p.asc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-maps
+          path: out/synthetic
+          retention-days: 7
