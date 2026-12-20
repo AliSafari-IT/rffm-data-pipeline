@@ -1,0 +1,11 @@
+$ USGS GAGE STATION ID IS:  U07332500.00060 BLUO2
+$ CONVERTED BASED ON USGS FLAT-FILE FORMAT
+$ Missing data are represented by -999.000
+ USGS         QIN  L3/T CMS  1    BASIN
+10  1995  10  1995  1   F13.2
+BASIN      11095   1         3.17
+BASIN      11095   2         3.11
+BASIN      11095   3      -999.00
+BASIN      11095  24         3.06
+BASIN      21095   1         3.03
+BASIN     311095  24         2.95

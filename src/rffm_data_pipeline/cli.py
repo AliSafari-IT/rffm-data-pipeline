@@ -1,4 +1,5 @@
-"""Command line: ``rffm-maps prepare | forcing | compare | synthetic | tables | qgis-plugin``."""
+"""Command line: ``rffm-maps prepare | forcing | compare | synthetic | tables | qgis-plugin``,
+and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma import."""
 
 from __future__ import annotations
 
@@ -104,6 +105,144 @@ def _qgis_plugin(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dmip2_sources(args: argparse.Namespace) -> int:
+    from .dmip2.catalogue import CHECKED, items
+
+    print(f"DMIP2 Oklahoma data links (checked {CHECKED}):")
+    for item in items(args.group, status=None):
+        print(f"  {item.status:<12} {item.group:<14} {item.name:<20} {item.url}")
+        if item.note:
+            print(f"  {'':<12} {'':<14} {item.note}")
+    return 0
+
+
+def _dmip2_download(args: argparse.Namespace) -> int:
+    from .dmip2.catalogue import download
+
+    report = download(args.folder, args.group, force=args.force)
+    failed = 0
+    for item in report["items"]:
+        print(f"  {item['result']:<12} {item['group']}/{item['name']}")
+        failed += not item["result"].startswith(("downloaded", "kept"))
+    print(f"report: {Path(args.folder) / 'download.json'}")
+    return 1 if failed else 0
+
+
+def _dmip2_streamflow(args: argparse.Namespace) -> int:
+    from .dmip2.streamflow import read_q01, write_wide_csv
+
+    series = [read_q01(f) for f in args.files]
+    path = write_wide_csv(args.output, series)
+    for s in series:
+        missing = int(sum(v != v for v in s.values))
+        print(
+            f"  {s.name}: {s.times[0]} to {s.times[-1]}, {s.values.size} hours, {missing} missing"
+        )
+    print(f"written to {path}")
+    return 0
+
+
+def _parse_numbers(text: str | None, kind=float, n: int = 4):
+    if text is None:
+        return None
+    parts = [kind(v) for v in text.split(",")]
+    if len(parts) != n:
+        raise ValueError(f"expected {n} comma-separated numbers, got {text!r}")
+    return tuple(parts)
+
+
+def _parse_time(text: str | None):
+    from datetime import datetime
+
+    return datetime.fromisoformat(text) if text else None
+
+
+def _dmip2_precip(args: argparse.Namespace) -> int:
+    from .dmip2.precip import convert_precip, window_for
+
+    window = window_for(
+        args.basin, _parse_numbers(args.bbox), _parse_numbers(args.hrap_window, int)
+    )
+    report = convert_precip(
+        args.sources,
+        args.output,
+        window,
+        _parse_time(args.start),
+        _parse_time(args.end),
+        lonlat=args.lonlat,
+    )
+    w = report["window"]
+    print(
+        f"HRAP window x {w['x0']}-{w['x1']}, y {w['y0']}-{w['y1']} ({w['cells']} cells), "
+        f"{report['start']} to {report['end']}: {report['hours']} hours, "
+        f"{report['hours_missing']} missing"
+    )
+    print(f"written to {args.output}")
+    return 0
+
+
+def _dmip2_soil(args: argparse.Namespace) -> int:
+    from .dmip2.precip import window_for
+    from .dmip2.soils import convert_soil
+
+    window = None
+    if args.basin or args.bbox or args.hrap_window:
+        x0, y0, x1, y1 = window_for(
+            args.basin, _parse_numbers(args.bbox), _parse_numbers(args.hrap_window, int)
+        )
+        window = (x0, y0, x1 + 1, y1 + 1)
+    report = convert_soil(args.grid, args.output, window, metres=not args.hrap_units)
+    print(f"{report['cells']} soil cells written to {report['output']} ({report['crs']})")
+    if report["window_partly_outside_grid"]:
+        print("  warning: the window reaches beyond the grid; use the CONUS grid (stxt)")
+    for code, n in report["codes"].items():
+        print(f"  {code}: {n}")
+    return 0
+
+
+def _add_window(s: argparse.ArgumentParser) -> None:
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--basin", help="window preset: illinois or blue")
+    g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max (degrees)")
+    g.add_argument("--hrap-window", help="x0,y0,x1,y1 HRAP cells (inclusive)")
+
+
+def _dmip2_parser(sub) -> None:
+    d = sub.add_parser("dmip2", help="import the DMIP2 Oklahoma data (docs/dmip2.md)")
+    dsub = d.add_subparsers(dest="dmip2_command", required=True)
+
+    s = dsub.add_parser("sources", help="list the DMIP2 links and their last known state")
+    s.add_argument("--group", action="append", help="only this group (repeatable)")
+    s.set_defaults(func=_dmip2_sources)
+
+    s = dsub.add_parser("download", help="download the DMIP2 files that are still online")
+    s.add_argument("folder")
+    s.add_argument("--group", action="append", help="streamflow or soil (repeatable)")
+    s.add_argument("--force", action="store_true", help="download again over existing files")
+    s.set_defaults(func=_dmip2_download)
+
+    s = dsub.add_parser("streamflow", help=".q01 files to a wide CSV of hourly discharge")
+    s.add_argument("files", nargs="+", help=".q01 or .q01.gz files")
+    s.add_argument("-o", "--output", required=True, help="CSV to write")
+    s.set_defaults(func=_dmip2_streamflow)
+
+    s = dsub.add_parser("precip", help="xmrg grids to per-HRAP-cell series and stations")
+    s.add_argument("sources", nargs="+", help="xmrg files, folders or quarterly .tar archives")
+    s.add_argument("-o", "--output", required=True, help="output folder")
+    _add_window(s)
+    s.add_argument("--start", help="first end-of-hour time, ISO (default: first file)")
+    s.add_argument("--end", help="last end-of-hour time, ISO (default: last file)")
+    s.add_argument("--lonlat", action="store_true", help="stations in degrees, not HRAP m")
+    s.set_defaults(func=_dmip2_precip)
+
+    s = dsub.add_parser("soil", help="STATSGO texture grid to WetSpa soil classes")
+    s.add_argument("grid", help="texture grid on the HRAP grid (.asc or .asc.gz), e.g. stxtclip")
+    s.add_argument("-o", "--output", required=True, help=".asc to write")
+    _add_window(s)
+    s.add_argument("--hrap-units", action="store_true", help="keep HRAP units, no .prj")
+    s.set_defaults(func=_dmip2_soil)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rffm-maps",
@@ -154,6 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="QGIS plugin folder (default: the default QGIS 4 profile's python/plugins)",
     )
     s.set_defaults(func=_qgis_plugin)
+
+    _dmip2_parser(sub)
     return p
 
 
