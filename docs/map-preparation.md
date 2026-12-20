@@ -31,8 +31,9 @@ Python API (inside the image):
 
 ```python
 from rffm_data_pipeline.maps import prepare_maps
-result = prepare_maps("path/to/project")      # reads path/to/project/maps.toml
-result.maps["t0_h"]                           # Path of t0_h.asc
+
+result = prepare_maps("path/to/project")  # reads path/to/project/maps.toml
+result.maps["t0_h"]  # Path of t0_h.asc
 ```
 
 CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps compare NEW REFERENCE`,
