@@ -43,6 +43,11 @@ Hamon). No GIS is needed. See [docs/forcing.md](docs/forcing.md).
 rffm-maps forcing examples/synthetic -o out/forcing
 ```
 
+## Data inventory
+
+The datasets each test basin needs, where they come from, and what is still missing:
+[docs/data-inventory.md](docs/data-inventory.md).
+
 ## Getting started
 
 ```bash
