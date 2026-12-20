@@ -16,8 +16,8 @@ import numpy as np
 from .. import __version__
 from .config import ProjectConfig
 from .grid import Grid, write_ascii
-from .qgis import QgisProcess
-from .recipes import RecipeInputs, get_recipe
+from .qgis import QgisProcess, Runner
+from .recipes import RecipeInputs, RecipeOutput, get_recipe
 from .terrain import TerrainMaps, load_base_map, run_terrain
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ class PrepareResult:
 def prepare_maps(
     config: ProjectConfig | str | Path,
     output_dir: str | Path | None = None,
-    qgis: QgisProcess | None = None,
+    qgis: Runner | None = None,
     keep_work: bool = False,
 ) -> PrepareResult:
     """Derive all maps of a project and write them as ESRI ASCII grids.
@@ -70,11 +70,7 @@ def prepare_maps(
         else:
             shutil.rmtree(work, ignore_errors=True)
 
-    written = {name: write_ascii(out / f"{name}.asc", grid) for name, grid in result.maps.items()}
-    inter = {
-        name: write_ascii(out / "intermediate" / f"{name}.asc", grid)
-        for name, grid in result.intermediate.items()
-    }
+    written, inter = write_maps(out, result)
     manifest = {
         "stage": "map-preparation",
         "package": f"rffm-data-pipeline {__version__}",
@@ -112,6 +108,17 @@ def prepare_maps(
     manifest_path = out / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n")
     return PrepareResult(out, written, inter, manifest_path, terrain)
+
+
+def write_maps(out: Path, result: RecipeOutput) -> tuple[dict[str, Path], dict[str, Path]]:
+    """Write a recipe's maps to ``out`` and its intermediates to ``out/intermediate``."""
+    out = Path(out)
+    written = {name: write_ascii(out / f"{name}.asc", grid) for name, grid in result.maps.items()}
+    inter = {
+        name: write_ascii(out / "intermediate" / f"{name}.asc", grid)
+        for name, grid in result.intermediate.items()
+    }
+    return written, inter
 
 
 def _aligned(path: Path | None, name: str, terrain: TerrainMaps) -> Grid:

@@ -29,7 +29,7 @@ from . import d8
 from .config import ProjectConfig, TerrainOptions
 from .gdalio import read_any, read_tif, vector_points, write_tif
 from .grid import NODATA, Grid, Lattice, read_ascii
-from .qgis import QgisProcess
+from .qgis import Runner as QgisProcess
 
 log = logging.getLogger(__name__)
 
@@ -93,34 +93,30 @@ def run_terrain(cfg: ProjectConfig, qgis: QgisProcess, work: Path) -> TerrainMap
 
     outlet_cell = None
     if opts.outlet is not None:
-        outlet_cell = snap_to_max(acc, lat, opts.outlet, opts.outlet_snap)
-        inside = d8.upstream_of(net, outlet_cell[0] * lat.ncols + outlet_cell[1])
-        fdir = np.where(inside, fdir, 0)
-        valid = inside
+        fdir, valid, outlet_cell = catchment(
+            fdir, valid, lat, opts.outlet, opts.outlet_snap, net, acc
+        )
         net = d8.build_network(fdir, valid)
         acc = d8.flow_accumulation(net)
         notes.append(f"catchment of outlet cell {outlet_cell}: {int(valid.sum())} cells")
 
-    streams = valid & (acc >= opts.stream_threshold)
-    order = d8.shreve_order(net, streams)
-
-    link_streams = valid & (acc >= opts.link_threshold)
-    breaks = None
-    if opts.gauges is not None:
-        breaks = np.zeros(lat.shape, dtype=bool)
-        for x, y, _ in vector_points(opts.gauges, None):
-            r, c = snap_to_max(np.where(link_streams, acc, np.nan), lat, (x, y), opts.outlet_snap)
-            breaks[r, c] = True
-        notes.append(f"stream links split at {int(breaks.sum())} gauge(s)")
-    links = d8.stream_links(net, link_streams, breaks)
-    subcatchments = d8.watersheds(net, links)
+    streams, order = stream_network(net, acc, valid, opts.stream_threshold)
+    gauges = vector_points(opts.gauges, None) if opts.gauges is not None else None
+    links, subcatchments, n_breaks = link_maps(
+        net, acc, valid, lat, opts.link_threshold, gauges, opts.outlet_snap
+    )
+    if gauges is not None:
+        notes.append(f"stream links split at {n_breaks} gauge(s)")
 
     filled_masked = np.where(valid, filled, np.nan)
     slope = slope_percent(qgis, filled_masked, streams, lat, opts.min_slope, work, cfg.crs)
 
     thiessen = {}
     for key, path in cfg.stations.items():
-        thiessen[key] = thiessen_grid(qgis, path, opts.station_id_field, lat, valid, work, key)
+        points = vector_points(path, opts.station_id_field)
+        if not points:
+            raise ValueError(f"{path}: no station points")
+        thiessen[key] = thiessen_grid(qgis, points, lat, valid, work, key)
 
     return TerrainMaps(
         lattice=lat,
@@ -137,6 +133,114 @@ def run_terrain(cfg: ProjectConfig, qgis: QgisProcess, work: Path) -> TerrainMap
         thiessen=thiessen,
         outlet_cell=outlet_cell,
         notes=notes,
+    )
+
+
+def catchment(
+    fdir: np.ndarray,
+    valid: np.ndarray,
+    lat: Lattice,
+    outlet: tuple[float, float],
+    snap: int,
+    net: d8.FlowNetwork | None = None,
+    acc: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+    """Restrict ``fdir`` to the cells draining through ``outlet``.
+
+    The outlet snaps to the cell of largest accumulation within ``snap`` cells. Returns
+    the masked directions (0 outside), the catchment mask and the outlet cell. ``net``
+    and ``acc`` may be passed when already computed for ``fdir``.
+    """
+    if net is None:
+        net = d8.build_network(fdir, valid)
+    if acc is None:
+        acc = d8.flow_accumulation(net)
+    cell = snap_to_max(np.where(valid, acc, np.nan), lat, outlet, snap)
+    inside = d8.upstream_of(net, cell[0] * lat.ncols + cell[1])
+    return np.where(inside, fdir, 0), inside, cell
+
+
+def stream_network(
+    net: d8.FlowNetwork, acc: np.ndarray, valid: np.ndarray, threshold: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Stream cells (``acc >= threshold``) and their Shreve order (0 off-stream)."""
+    streams = valid & (acc >= threshold)
+    return streams, d8.shreve_order(net, streams)
+
+
+def link_maps(
+    net: d8.FlowNetwork,
+    acc: np.ndarray,
+    valid: np.ndarray,
+    lat: Lattice,
+    threshold: float,
+    gauges: list[tuple[float, float, int]] | None = None,
+    snap: int = 5,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Stream links on ``acc >= threshold``, split at ``gauges``, and their watersheds.
+
+    Each gauge snaps to the link cell of largest accumulation within ``snap`` cells.
+    Returns links, watersheds and the number of gauge cells used.
+    """
+    link_streams = valid & (acc >= threshold)
+    breaks = None
+    if gauges:
+        breaks = np.zeros(lat.shape, dtype=bool)
+        for x, y, _ in gauges:
+            r, c = snap_to_max(np.where(link_streams, acc, np.nan), lat, (x, y), snap)
+            breaks[r, c] = True
+    links = d8.stream_links(net, link_streams, breaks)
+    n_breaks = int(breaks.sum()) if breaks is not None else 0
+    return links, d8.watersheds(net, links), n_breaks
+
+
+def terrain_from_grids(
+    elevation: Grid,
+    flow_direction: Grid,
+    stream_order: Grid,
+    links: Grid,
+    subcatchments: Grid,
+    slope: Grid,
+    thiessen: dict[str, Grid] | None = None,
+) -> TerrainMaps:
+    """Rebuild :class:`TerrainMaps` from the terrain step's written maps.
+
+    The mask is where ``elevation`` is valid; accumulation and the D8 network are
+    recomputed from ``flow_direction`` and the streams are the cells of Shreve order > 0.
+    Used to run a model recipe on terrain maps made elsewhere (the QGIS processing model).
+    """
+    lat = elevation.lattice
+    for name, g in (
+        ("flow_direction", flow_direction),
+        ("stream_order", stream_order),
+        ("links", links),
+        ("subcatchments", subcatchments),
+        ("slope", slope),
+        *((f"thiessen_{k}", v) for k, v in (thiessen or {}).items()),
+    ):
+        if not g.lattice.same_as(lat):
+            raise ValueError(f"{name} does not share the elevation grid's extent and cell size")
+
+    def ints(g: Grid) -> np.ndarray:
+        return np.where(mask, np.nan_to_num(g.as_float()), 0).astype(np.int64)
+
+    mask = elevation.valid
+    fdir = ints(flow_direction)
+    net = d8.build_network(fdir, mask)
+    order = ints(stream_order)
+    return TerrainMaps(
+        lattice=lat,
+        elevation=np.where(mask, elevation.as_float(), np.nan),
+        mask=mask,
+        flow_direction=fdir,
+        network=net,
+        accumulation=d8.flow_accumulation(net),
+        streams=order > 0,
+        stream_order=order,
+        links=ints(links),
+        subcatchments=ints(subcatchments),
+        slope=np.where(mask, slope.as_float(), np.nan),
+        thiessen={k: ints(v) for k, v in (thiessen or {}).items()},
     )
 
 
@@ -288,17 +392,18 @@ def nearest_station(points: list[tuple[float, float, int]], lat: Lattice) -> np.
 
 def thiessen_grid(
     qgis: QgisProcess,
-    stations: Path,
-    id_field: str | None,
+    points: list[tuple[float, float, int]],
     lat: Lattice,
     mask: np.ndarray,
     work: Path,
     key: str,
 ) -> np.ndarray:
-    """Station value of the nearest station for every mask cell (Voronoi, rasterised)."""
-    points = vector_points(stations, id_field)
+    """Station value of the nearest station for every mask cell (Voronoi, rasterised).
+
+    ``points`` are (x, y, station value) in the grid's coordinates.
+    """
     if not points:
-        raise ValueError(f"{stations}: no station points")
+        raise ValueError("no station points")
     if len(points) < 3:
         # QGIS's Voronoi needs 3 points; with 1 or 2 the cells are the nearest station's
         # (one station: the whole mask, as the WetSpa manual prescribes).

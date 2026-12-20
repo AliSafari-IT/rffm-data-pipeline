@@ -1,8 +1,10 @@
-"""Run QGIS processing algorithms headless through ``qgis_process``.
+"""Run QGIS processing algorithms: headless through ``qgis_process``, or in-process.
 
-The map-preparation stage runs inside the official QGIS Docker image (see
-``docker/Dockerfile``), where ``qgis_process`` provides the GRASS, GDAL and QGIS native
-providers. Parameters are passed as JSON on stdin, results come back as JSON.
+The command line runs inside the official QGIS Docker image (see ``docker/Dockerfile``),
+where ``qgis_process`` provides the GRASS, GDAL and QGIS native providers; parameters go
+as JSON on stdin and results come back as JSON (:class:`QgisProcess`). Inside QGIS
+itself, the ``rffm`` processing provider runs the same steps with
+:class:`QgisInProcess`, which calls ``processing.run`` as child algorithms.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +24,14 @@ PROVIDER_PLUGINS = ("grassprovider", "gdalprovider", "qgisprovider")
 
 class QgisProcessError(RuntimeError):
     """``qgis_process`` is missing or an algorithm failed."""
+
+
+class Runner(Protocol):
+    """Runs a processing algorithm by id and returns its outputs."""
+
+    def run(self, algorithm: str, params: Mapping[str, Any]) -> dict[str, Any]: ...
+
+    def version(self) -> str: ...
 
 
 class QgisProcess:
@@ -89,3 +99,38 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_jsonable(v) for v in value]
     return value
+
+
+class QgisInProcess:
+    """Run algorithms inside a running QGIS (Desktop, ``qgis_process`` or a script).
+
+    ``context`` and ``feedback`` are those of the calling algorithm, so child steps report
+    progress and honour cancelling; without them, fresh ones are made.
+    """
+
+    def __init__(self, context: Any = None, feedback: Any = None) -> None:
+        self.context = context
+        self.feedback = feedback
+
+    def run(self, algorithm: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        import processing
+        from qgis.core import QgsProcessingContext, QgsProcessingException
+
+        context = self.context if self.context is not None else QgsProcessingContext()
+        inputs = {k: _jsonable(v) for k, v in params.items()}
+        log.info("processing.run %s", algorithm)
+        try:
+            return processing.run(
+                algorithm,
+                inputs,
+                context=context,
+                feedback=self.feedback,
+                is_child_algorithm=True,
+            )
+        except QgsProcessingException as exc:
+            raise QgisProcessError(f"{algorithm} failed: {exc}") from exc
+
+    def version(self) -> str:
+        from qgis.core import Qgis
+
+        return f"QGIS {Qgis.version()} (in-process)"
