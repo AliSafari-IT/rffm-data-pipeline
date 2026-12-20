@@ -35,6 +35,16 @@ def _forcing(args: argparse.Namespace) -> int:
             continue
         filled = sum(sum(c["filled"].values()) for c in info["columns"])
         print(f"  {name}: {len(info['columns'])} stations, {filled} step value(s) filled")
+    for name, info in result.report["tables"].items():
+        columns = info.get("columns") or [info]
+        removed = sum(c["qc"].get("removed", 0) for c in columns)
+        suspect = sum(s["count"] for c in columns for s in c["qc"].get("suspect", {}).values())
+        if removed or suspect or info["qc_warnings"]:
+            print(f"  QC {name}: {removed} removed, {suspect} suspect")
+        for warning in info["qc_warnings"]:
+            print(f"    warning: {warning}")
+    if result.report.get("qc_report"):
+        print(f"  QC report: {result.output_dir / result.report['qc_report']}")
     return 0
 
 

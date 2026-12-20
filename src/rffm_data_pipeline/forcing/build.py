@@ -13,7 +13,7 @@ import numpy as np
 
 from .. import __version__
 from ..maps.grid import read_ascii
-from . import pet
+from . import pet, qc
 from .config import DischargeTable, ForcingConfig, StationTable
 from .series import Series, SeriesError, read_series
 from .stations import Station, StationError, read_stations
@@ -81,6 +81,12 @@ def build_forcing(
         )
         written[gauge.file] = path
         report["tables"][gauge.file] = info
+    warnings = [w for info in report["tables"].values() for w in info.get("qc_warnings", [])]
+    for w in warnings:
+        log.warning("QC: %s", w)
+    if cfg.qc_report:
+        report["qc_report"] = cfg.qc_report
+        qc.write_report(report, out / cfg.qc_report)
     manifest = out / "forcing.json"
     manifest.write_text(json.dumps(report, indent=2, default=str) + "\n")
     return ForcingResult(out, written, manifest, report)
@@ -91,9 +97,29 @@ def _read(opts, column_ids: dict[int, str] | None = None) -> dict[str, Series]:
     if opts.layout == "wetspa":
         options["column_ids"] = column_ids
     try:
-        return read_series(opts.series, opts.layout, **options)
+        series = read_series(opts.series, opts.layout, **options)
     except SeriesError as exc:
         raise ForcingError(str(exc)) from None
+    if opts.time_shift_hours:
+        shift = np.timedelta64(int(round(opts.time_shift_hours * 60)), "m")
+        series = {sid: Series(s.times + shift, s.values) for sid, s in series.items()}
+    return series
+
+
+def _qc_options(opts, variable: str) -> qc.QcOptions:
+    return opts.qc_options if opts.qc_options is not None else qc.DEFAULTS[variable]
+
+
+def _checked(raw: Series, opts, variable: str) -> tuple[Series, dict[str, Any]]:
+    """``raw`` after QC (forcing/qc.py), and the QC report of the station."""
+    if opts.interval_hours:
+        interval = int(round(opts.interval_hours * 60))
+    else:
+        try:
+            interval = infer_interval(raw)
+        except StepError:
+            interval = 0
+    return qc.check_series(raw, variable, interval, _qc_options(opts, variable))
 
 
 def _steps_of(series: Series, opts, steps: Steps, how: str, where: str):
@@ -147,8 +173,9 @@ def station_matrix(table: StationTable, steps: Steps):
         )
     matrix = np.full((len(stations), steps.n), np.nan)
     per_station = []
+    checked_as = "temperature" if table.method else table.variable
     for i, st in enumerate(stations):
-        raw = series[st.id]
+        raw, qc_info = _checked(series[st.id], table, checked_as)
         if table.method:
             values, interval, pet_info = pet_steps(table, st, raw, extremes, steps, where)
             matrix[i] = values
@@ -159,6 +186,7 @@ def station_matrix(table: StationTable, steps: Steps):
                     "raw_interval_min": interval,
                     "complete_steps": int(np.isfinite(values).sum()),
                     **pet_info,
+                    "qc": qc_info,
                     "filled": {},
                 }
             )
@@ -177,9 +205,15 @@ def station_matrix(table: StationTable, steps: Steps):
                 "raw_interval_min": interval,
                 "raw_values": int(np.isfinite(raw.values[inside]).sum()),
                 "complete_steps": int(np.isfinite(values).sum()),
+                "qc": qc_info,
                 "filled": {},
             }
         )
+
+    starts = steps.starts()
+    before_fill = matrix.copy()
+    for i in range(len(stations)):
+        per_station[i]["gaps"] = qc.gaps(matrix[i], starts)
 
     for method in table.fill:
         if method == "interpolate":
@@ -220,6 +254,19 @@ def station_matrix(table: StationTable, steps: Steps):
         info["mean"] = float(row.mean())
         info["min"] = float(row.min())
         info["max"] = float(row.max())
+    table_opts = _qc_options(table, checked_as)
+    if table.method:  # the checks of the table are those of PET, not temperature
+        table_opts = replace(qc.DEFAULTS["pet"], enabled=table_opts.enabled)
+    correlations, warnings = qc.table_checks(
+        table.variable,
+        matrix,
+        before_fill,
+        [s.id for s in stations],
+        steps.n * steps.dt / 525960.0,
+        table_opts,
+    )
+    for info, extra in zip(per_station, correlations, strict=True):
+        info["qc"].update(extra)
     report = {
         "variable": table.variable,
         "series": str(table.series),
@@ -230,6 +277,7 @@ def station_matrix(table: StationTable, steps: Steps):
         "fill": table.fill,
         "columns": per_station,
         "unused_series": unused,
+        "qc_warnings": warnings,
     }
     return matrix, [str(s.column) for s in stations], report
 
@@ -319,7 +367,11 @@ def discharge_series(gauge: DischargeTable, steps: Steps):
         sid = gauge.station
         if sid not in series:
             raise ForcingError(f"{where}: no series {sid!r} in {gauge.series}")
-    values, counts, interval = _steps_of(series[sid], gauge, steps, "mean", where)
+    raw = series[sid]
+    if gauge.layout == "wetspa":  # negative values mark missing ones in WetSpa tables
+        raw = Series(raw.times, np.where(raw.values < 0, np.nan, raw.values))
+    raw, qc_info = _checked(raw, gauge, "discharge")
+    values, counts, interval = _steps_of(raw, gauge, steps, "mean", where)
     complete = np.isfinite(values)
     info = {
         "variable": "discharge",
@@ -332,6 +384,9 @@ def discharge_series(gauge: DischargeTable, steps: Steps):
         "missing_steps": int((~complete).sum()),
         "missing_value": MISSING_DISCHARGE,
         "mean": float(values[complete].mean()) if complete.any() else None,
+        "qc": qc_info,
+        "gaps": qc.gaps(values, steps.starts()),
+        "qc_warnings": [],
     }
     return values, info
 

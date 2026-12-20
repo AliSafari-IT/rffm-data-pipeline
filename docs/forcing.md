@@ -78,6 +78,8 @@ Options of a table (all but `series` optional):
 | `min_coverage` | `1.0` | share of raw values a mean (T, Q) step needs |
 | `fill` | P `["nearest"]`; PET, T `["interpolate", "nearest"]` | gap filling, in order: `interpolate` (linear, gaps up to `max_gap_steps`), `nearest` (value of the nearest station with data at that step), `zero` |
 | `max_gap_steps` | `3` | |
+| `time_shift_hours` | `0` | added to the raw times (see Time zones) |
+| `qc` | defaults below | QC thresholds and actions (see Quality control) |
 | `decimals` | P, PET, Q `3`; T `2` | |
 | `file` | `P.txt` … | output file name |
 | `method`, `latitude`, `latitude_field`, `tmin_series`, `tmax_series`, `factor` | — | PET computed from temperature (`[forcing.pet]` only, see below) |
@@ -122,13 +124,70 @@ Discharge tables take the same reading options plus `name` and `station` (the ga
 series id; not needed when the file holds one series). Their gaps are not filled:
 WetSpa reads negative observed values as missing.
 
+## Quality control
+
+Every raw series is checked as it is read, station by station, before aggregation.
+`forcing.json` holds the results per table and station (`qc`, `gaps`, `qc_warnings`),
+and `qc-report.md` sums them up in a table per file, with the first times found per
+check.
+
+| Check | What it finds | Default action |
+|---|---|---|
+| **invalid** | Values outside the physical range: negative P, PET or Q; P above the world-record envelope 422·D^0.475 mm for its interval D (h), e.g. 422 mm in an hour, 1,909 mm in a day; PET above 25 mm/day (2 mm/h sub-daily); T outside −60…60 °C | removed (made missing), so the `fill` rules apply |
+| **outlier** (P) | A value above 5 × the station's 99th percentile of wet values (needs 20 wet values) | reported |
+| **spike** (T) | A value more than 10 °C away from both neighbours, in the same direction | reported |
+| **flatline** | The same value for 24 h or more (T; P, not counting dry spells), 240 h or more (Q) | reported |
+| **irregular intervals** | Time steps that are not a multiple of the series' interval | reported |
+| **gaps** | Missing model steps per station before filling: count, number of gaps, longest gap and its start | reported |
+| **units** | Mean annual P outside 100–4,000 mm, PET outside 100–3,000 mm; mean T outside −25…35 °C, with a hint for tenths of mm or kelvin | warning |
+| **neighbours** (P) | A station whose best correlation with any other station (at the model step, over at least 30 common steps) is below 0.4: a wrong location, timing or unit | warning |
+
+Computed PET is checked as the temperatures it comes from; the table checks are those
+of PET. Negative values in a WetSpa discharge table (layout `wetspa`) mark missing
+values and are read as missing, not as invalid. Warnings are also printed by
+`rffm-maps forcing` and logged.
+
+Each table can change the thresholds and actions with an inline `qc` table:
+
+```toml
+[forcing.qc]
+report = "qc-report.md"   # false: no Markdown report
+enabled = true            # false: no QC, unless a table sets qc = { enabled = true }
+
+[forcing.precipitation]
+series = "series/precip_hourly.csv"
+qc = { outlier_factor = 8, suspect = "remove", annual_range = [300, 1500] }
+```
+
+| `qc` key | meaning |
+|---|---|
+| `enabled` | run the checks for this table |
+| `min`, `max` | valid range of a raw value (`max` default depends on the variable and interval) |
+| `invalid` | `remove` (default) or `keep` |
+| `suspect` | `flag` (default) or `remove` |
+| `outlier_factor`, `spike`, `flatline_hours`, `flatline_zero` | thresholds of the suspect checks; unset disables a check |
+| `annual_range`, `mean_range` | plausible mean annual total (P, PET, mm) or mean (T) |
+| `min_correlation` | neighbour check (P) |
+
+The thresholds are first screens, not proof: look at what they flag before removing
+suspect values, and tighten them for a basin once its climate is known.
+
+## Time zones
+
+Times are read as they are written; the pipeline does not convert time zones or
+daylight saving. A series in another time zone than the model is moved with
+`time_shift_hours`, added to its times: for example `-1` for a series in UTC+1 when the
+model runs in UTC, as the DMIP2 basins do. Hourly series logged in local time with
+daylight saving show a repeated hour (rejected as a repeated time) and a missing hour
+(a one-step gap): convert them to standard time first.
+
 ## Rules
 
 - **Aggregation.** A step is the sum (P, PET) or mean (T, Q) of the raw values whose
   interval lies in it. A sum needs every raw value of the step; a mean needs
   `min_coverage` of them. Raw intervals must divide the model step and line up with it;
-  coarser series are not disaggregated. Times are local; no time zones or daylight
-  saving.
+  coarser series are not disaggregated. Times are as written, moved by
+  `time_shift_hours` (see Time zones).
 - **Stations.** Every station of the layer needs a series; the columns must run 1..N.
   Series without a station in the layer are reported (`unused_series`) and ignored.
 - **Gaps.** After filling, any missing value is an error naming the station and step:
@@ -137,7 +196,7 @@ WetSpa reads negative observed values as missing.
   `thiessen_<p|e|t>.asc`, every station column the grid uses must be in the table.
 - **Report.** `forcing.json` lists per table and station the raw interval, raw values,
   complete steps, values filled per method, totals, means per year, minimum and maximum,
-  plus the SHA-256 of each series file.
+  plus the SHA-256 of each series file, and the QC results.
 
 ## Validation
 

@@ -9,6 +9,10 @@
     label = "start"                 # rows are dated by the start of their step, or "end"
     output_dir = "forcing"
 
+    [forcing.qc]
+    report = "qc-report.md"         # false: no Markdown report (forcing.json keeps the QC)
+    enabled = true                  # false: no QC unless a table turns it on
+
     [forcing.precipitation]         # P.txt; also [forcing.pet] (PET.txt), [forcing.temperature]
     series = "series/precip.csv"
     layout = "long"                 # long | wide | files | wetspa
@@ -17,6 +21,8 @@
     #                               interval; auto: start for dates, else end
     # interval_hours = 1            default: the most common spacing
     # fill = ["nearest"]            interpolate | nearest | zero, applied in order
+    # time_shift_hours = 0          added to the raw times (time zones)
+    # qc = { suspect = "remove" }   QC thresholds and actions (docs/forcing.md, QC)
 
     [forcing.pet]                   # or computed from air temperature:
     method = "hargreaves"           # hargreaves | oudin | hamon
@@ -40,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from ..maps.config import ConfigError
+from . import qc
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,9 @@ class SeriesOptions:
     station_column: str = "station"  # layout "long"
     value_column: str = "value"  # layout "long"
     min_coverage: float = 1.0  # share of raw values a "mean" step needs
+    time_shift_hours: float = 0.0  # added to the raw times, e.g. -1 for UTC+1 to UTC
+    qc: dict[str, Any] | None = None  # overrides of the QC defaults (forcing/qc.py)
+    qc_options: Any = None  # the resolved QcOptions
 
     def reader_options(self) -> dict[str, Any]:
         opts: dict[str, Any] = {"missing_values": self.missing_values, "scale": self.scale}
@@ -133,6 +143,7 @@ class ForcingConfig:
     tables: list[StationTable]
     discharge: list[DischargeTable]
     maps_dir: Path | None  # for checking the Thiessen grids
+    qc_report: str | None = "qc-report.md"
 
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ForcingConfig:
@@ -175,6 +186,24 @@ class ForcingConfig:
         layers = {
             str(k).lower(): rel(v) for k, v in raw.get("inputs", {}).get("stations", {}).items()
         }
+        qc_section = dict(f.pop("qc", {}))
+        qc_report = qc_section.pop("report", "qc-report.md")
+        qc_enabled = qc_section.pop("enabled", True)
+        if qc_section:
+            raise ConfigError(f"[forcing.qc] unknown keys: {', '.join(sorted(qc_section))}")
+        if qc_report is False:
+            qc_report = None
+        elif not isinstance(qc_report, str) or not qc_report:
+            raise ConfigError("forcing.qc.report must be a file name or false")
+        if not isinstance(qc_enabled, bool):
+            raise ConfigError("forcing.qc.enabled must be true or false")
+
+        def resolve_qc(table, variable: str, where: str) -> None:
+            overrides = dict(table.qc or {})
+            if not qc_enabled:
+                overrides.setdefault("enabled", False)
+            table.qc_options = qc.options(variable, overrides, where)
+
         tables = []
         for variable, spec in VARIABLES.items():
             if variable in f:
@@ -189,12 +218,16 @@ class ForcingConfig:
                 for method in table.fill:
                     if method not in FILLS:
                         raise ConfigError(f"forcing.{variable}.fill: unknown {method!r}")
+                # Computed PET is checked as the temperatures it is computed from.
+                checked = "temperature" if table.method else variable
+                resolve_qc(table, checked, f"forcing.{variable}")
                 tables.append(table)
         discharge = []
         for i, section in enumerate(f.pop("discharge", [])):
             table = _build(DischargeTable, dict(section), "forcing.discharge", rel)
             if not table.file:
                 table.file = "Q.txt" if i == 0 else f"Q_{table.name}.txt"
+            resolve_qc(table, "discharge", "forcing.discharge")
             discharge.append(table)
         if f:
             raise ConfigError(f"[forcing] unknown keys: {', '.join(sorted(f))}")
@@ -205,7 +238,7 @@ class ForcingConfig:
             raise ConfigError(f"[forcing] writes the same file twice: {names}")
         project = raw.get("project", {})
         maps_dir = rel(project.get("output_dir", "maps")) if "project" in raw else None
-        return cls(root, dt, start, end, label, out, tables, discharge, maps_dir)
+        return cls(root, dt, start, end, label, out, tables, discharge, maps_dir, qc_report)
 
 
 def _build(cls, section: dict[str, Any], where: str, rel):
@@ -214,7 +247,7 @@ def _build(cls, section: dict[str, Any], where: str, rel):
     )
     if "series" not in section and not computed_from_extremes:
         raise ConfigError(f"[{where}] needs 'series'")
-    known = {f.name for f in fields(cls)} - {"variable", "fill", "file", "decimals"}
+    known = {f.name for f in fields(cls)} - {"variable", "fill", "file", "decimals", "qc_options"}
     extra = set(section) - known - {"fill", "file", "decimals"}
     if extra:
         raise ConfigError(f"[{where}] unknown keys: {', '.join(sorted(extra))}")
@@ -235,6 +268,8 @@ def _build(cls, section: dict[str, Any], where: str, rel):
         raise ConfigError(f"[{where}] layout must be one of {', '.join(LAYOUTS)}")
     if obj.timestamp not in ("auto", "start", "end"):
         raise ConfigError(f"[{where}] timestamp must be 'auto', 'start' or 'end'")
+    if obj.qc is not None and not isinstance(obj.qc, dict):
+        raise ConfigError(f'[{where}] qc must be a table, e.g. qc = {{ suspect = "remove" }}')
     if not 0 < obj.min_coverage <= 1:
         raise ConfigError(f"[{where}] min_coverage must be in (0, 1]")
     if getattr(obj, "method", None) is not None:

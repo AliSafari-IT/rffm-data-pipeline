@@ -148,12 +148,12 @@ licences:
 
 | # | Gap | Basin | Blocks | Proposed action |
 |---|---|---|---|---|
-| 1 | No raw station series, only WetSpa tables | project1 | #9 QA/QC | Run QC on the tables. Ask the data owner for raw series if any are left |
+| 1 | No raw station series, only WetSpa tables | project1 | #9 QA/QC | The forcing QC runs on the tables (`regression/forcing_project1.py` lists its findings). Ask the data owner for raw series if any are left |
 | 2 | CRS of the grids not recorded | project1 | #9 alignment | Find it from the project's origin and store it as a `.prj` with the basin data |
 | 3 | No interior discharge gauges | project1 | rffm-wetspa#11 nested validation | Use DMIP2 for nested validation |
 | 4 | No air temperature | project1 | Own PET, snow | Not needed now; add a station or reanalysis series if PET is recomputed |
 | 5 | DMIP2 download links unverified | DMIP2 | #7, rffm-wetspa#10 | Test them first in #7; find a mirror if needed |
-| 6 | No `xmrg` (HRAP) reader, no gridded forcing | DMIP2 | rffm-wetspa#7, #10 | Reader in the forcing stage; reproject HRAP to the model grid (#9) |
+| 6 | No `xmrg` (HRAP) reader, no gridded forcing | DMIP2 | rffm-wetspa#7, #10 | Reader in the forcing stage; resample HRAP to the model grid (conservative, not the class-map `mode` rule of #9) |
 | 7 | No soil and vegetation class mappings to the WetSpa tables | DMIP2 | rffm-wetspa#18 parameterization | Mapping tables as part of #18 |
 | 8 | No ingestion of NetCDF or GeoJSON | all | #2 | Needed once gridded or reanalysis data are used |
 | 9 | No bathymetry, roughness or high-resolution DEM | all | Hydraulic models (rffm-simulation-engine#1) | DMIP2 cross-sections first; decide per basin when hydraulics start |
