@@ -1,4 +1,4 @@
-"""Command line: ``rffm-maps prepare | compare | synthetic | tables``."""
+"""Command line: ``rffm-maps prepare | compare | synthetic | tables | qgis-plugin``."""
 
 from __future__ import annotations
 
@@ -70,6 +70,16 @@ def _tables(args: argparse.Namespace) -> int:
     return 0
 
 
+def _qgis_plugin(args: argparse.Namespace) -> int:
+    from .qgis_plugin import PLUGIN_NAME, install_plugin
+
+    target = install_plugin(args.plugins_dir)
+    print(f"QGIS plugin written to {target}")
+    print("Enable it in QGIS (Plugins > Manage and Install Plugins > Installed) or with:")
+    print(f"  qgis_process plugins enable {PLUGIN_NAME}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rffm-maps",
@@ -106,6 +116,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("folder")
     s.add_argument("--force", action="store_true", help="overwrite existing tables")
     s.set_defaults(func=_tables)
+
+    s = sub.add_parser(
+        "qgis-plugin", help="install the QGIS plugin with the rffm processing provider"
+    )
+    s.add_argument(
+        "--plugins-dir",
+        help="QGIS plugin folder (default: the default QGIS 4 profile's python/plugins)",
+    )
+    s.set_defaults(func=_qgis_plugin)
     return p
 
 

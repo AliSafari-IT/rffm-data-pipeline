@@ -43,7 +43,7 @@ jobs:
         run: |
           docker run --rm --entrypoint qgis_process rffm-data-pipeline:ci --version | head -1
           docker run --rm --entrypoint bash rffm-data-pipeline:ci -c \
-            'qgis_process list 2>/dev/null | grep -E "native:fillsinkswangliu|grass:r.fill.dir|gdal:slope|native:voronoipolygons|gdal:rasterize"'
+            'qgis_process list 2>/dev/null | grep -E "native:fillsinkswangliu|grass:r.fill.dir|gdal:slope|native:voronoipolygons|gdal:rasterize|rffm:"'
       - name: Tests in the image (incl. synthetic basin end to end)
         run: >
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo
@@ -54,8 +54,23 @@ jobs:
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
             rffm-data-pipeline:ci prepare examples/synthetic -o out/synthetic
           test -f out/synthetic/t0_h.asc && test -f out/synthetic/thiessen_p.asc
+      - name: QGIS model rffm:mappreparation on examples/synthetic, same maps as the CLI
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+            --entrypoint bash rffm-data-pipeline:ci -c '
+            set -e
+            s=examples/synthetic
+            qgis_process run rffm:mappreparation -- MODEL=1 \
+              DEM=$s/data/elevation.asc LANDUSE=$s/data/landuse.asc SOIL=$s/data/soil.asc \
+              STATIONS_P=$s/stations/precip.geojson STATIONS_E=$s/stations/pet.geojson \
+              OUTLET=500915.0,4500015.0 STREAM_THRESHOLD=20 SUBCATCHMENT_THRESHOLD=150 \
+              MIN_SLOPE=0.01 OPTIONS=$s/maps.toml maps_folder=out/model >/dev/null
+            rffm-maps compare out/model out/synthetic --min-match 1 --title "Model vs CLI" >/dev/null
+            echo "model maps match the CLI maps"'
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-maps
-          path: out/synthetic
+          path: |
+            out/synthetic
+            out/model
           retention-days: 7

@@ -49,3 +49,6 @@ data/processed/
 examples/*/maps/
 regression-output/
 out/
+
+# GDAL side-car statistics written when QGIS opens a grid
+*.aux.xml

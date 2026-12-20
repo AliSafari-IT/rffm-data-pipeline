@@ -20,7 +20,9 @@ Outputs are consumed by [rffm-simulation-engine](https://github.com/AliSafari-IT
 `rffm-maps` derives every spatial map a hydrological model needs (filled DEM, flow
 direction, streams, subcatchments, slope, Thiessen grids, and per model the parameter
 maps; WetSpa first) from elevation, land use, soil and station points, with QGIS
-processing run headless in Docker. See [docs/map-preparation.md](docs/map-preparation.md).
+processing run headless in Docker. The same chain is a QGIS processing provider (`rffm`)
+and model (*Map preparation*) for QGIS Desktop. See
+[docs/map-preparation.md](docs/map-preparation.md).
 
 ```bash
 docker build -f docker/Dockerfile -t rffm-data-pipeline .

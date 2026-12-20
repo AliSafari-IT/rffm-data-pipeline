@@ -38,7 +38,8 @@ result.maps["t0_h"]  # Path of t0_h.asc
 
 CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps compare NEW REFERENCE`,
 `rffm-maps tables FOLDER` (copy the default WetSpa tables for editing),
-`rffm-maps synthetic FOLDER`.
+`rffm-maps synthetic FOLDER`, `rffm-maps qgis-plugin` (see
+[In QGIS](#in-qgis-processing-provider-and-model)).
 
 ## Terrain step (model-independent)
 
@@ -140,10 +141,90 @@ descriptions; check it for your land-use map.
 | `station_id_field` | `"NR1"` | Thiessen value (WetSpa: station column); 1..N in file order if missing |
 | `drainage` | — | `[[terrain.drainage]] path = "roads.gpkg"`, `lower = 0.4` (m) |
 
+## In QGIS: processing provider and model
+
+The same chain is available inside QGIS, as the processing provider `rffm` and the
+processing model **Map preparation**:
+
+```
+DEM ─ rffm:lowerdrainage ─ native:fillsinkswangliu ─ rffm:d8flowdirection ─ rffm:catchment
+    ─ rffm:flowaccumulation ─┬ rffm:streamnetwork ── rffm:slopepercent ─┐
+                             └ rffm:streamlinks ────────────────────────┤
+stations ─ rffm:thiessen (p, e) ────────────────────────────────────────┴ rffm:modelmaps ─► maps folder
+```
+
+| Algorithm | What it does |
+|---|---|
+| `rffm:lowerdrainage` | lowers the DEM under a sewer, road or canal layer (manual 4.3.7); passes the DEM through without one |
+| `rffm:d8flowdirection` | D8 flow direction of a filled DEM with ArcInfo's rules (ArcInfo codes) |
+| `rffm:convertflowdirection` | Wang & Liu or `r.fill.dir` directions → ArcInfo codes (the CLI's `direction = "qgis"`) |
+| `rffm:catchment` | flow direction, filled DEM and mask restricted to an outlet's catchment (optional outlet) |
+| `rffm:flowaccumulation` | cells draining into each cell |
+| `rffm:streamnetwork` | stream cells (accumulation ≥ threshold) and Shreve order |
+| `rffm:streamlinks` | stream links (optionally split at gauges) and their subcatchments |
+| `rffm:slopepercent` | slope in percent, channel slope over land slope, minimum slope |
+| `rffm:thiessen` | nearest-station grid on a mask (Voronoi + rasterise) |
+| `rffm:modelmaps` | a model recipe (`wetspa`, `none`) on the terrain maps; writes the `.asc` maps to a folder |
+| `rffm:preparemaps` | a whole project from its `maps.toml`, as `rffm-maps prepare` |
+| `rffm:mappreparation` | the model above, as one algorithm |
+
+The model computes exactly what `rffm-maps prepare` computes with the default `fill` and
+`direction` (CI checks that every map is identical on the synthetic basin), for up to
+two station layers (`STATIONS_P`, `STATIONS_E` → `thiessen_p`, `thiessen_e`) and one
+drainage layer. Recipe options (`[wetspa]` …) come from an optional TOML file
+(`OPTIONS`); a whole `maps.toml` works. Each step wraps the same Python function as the
+CLI, so a fix applies to both.
+
+**QGIS Desktop.** Install the package into the Python QGIS uses, or anywhere and let the
+plugin point there, then install and enable the plugin:
+
+```bash
+pip install .                 # or: pip install -e . in a checkout
+rffm-maps qgis-plugin         # writes rffm_maps into the default QGIS 4 profile
+```
+
+Enable *RFFM map preparation* under *Plugins › Manage and Install Plugins › Installed*.
+The algorithms and the model appear in the Processing Toolbox under *RFFM map
+preparation*. To edit the chain, open
+[qgis-model/map_preparation.model3](../qgis-model/map_preparation.model3) in the Model
+Designer (it is the same model, saved from `build_model()`; regenerate it inside QGIS
+with `python3 -m rffm_data_pipeline.qgis_provider.model qgis-model/map_preparation.model3`).
+QGIS 3.36 or later; tested with 4.4.1.
+
+**qgis_process / Docker.** The image has the plugin installed and enabled:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo --entrypoint qgis_process \
+  rffm-data-pipeline run rffm:mappreparation -- MODEL=1 \
+  DEM=examples/synthetic/data/elevation.asc LANDUSE=examples/synthetic/data/landuse.asc \
+  SOIL=examples/synthetic/data/soil.asc STATIONS_P=examples/synthetic/stations/precip.geojson \
+  STATIONS_E=examples/synthetic/stations/pet.geojson OUTLET=500915.0,4500015.0 \
+  STREAM_THRESHOLD=20 SUBCATCHMENT_THRESHOLD=150 OPTIONS=examples/synthetic/maps.toml \
+  maps_folder=out/model
+```
+
+`MODEL` is an index: 0 `none`, 1 `wetspa`. `qgis_process help rffm:mappreparation`
+lists every parameter.
+
+**Python inside QGIS** (a script or the console):
+
+```python
+from qgis.core import QgsApplication
+from rffm_data_pipeline.qgis_provider import RffmProvider
+import processing
+
+QgsApplication.processingRegistry().addProvider(RffmProvider())
+processing.run("rffm:preparemaps", {"CONFIG": "path/to/maps.toml", "OUTPUT_FOLDER": "out"})
+```
+
+Inside QGIS the GIS steps run in-process (`QgisInProcess`, `processing.run` as child
+algorithms) instead of through the `qgis_process` command.
+
 ## Validation
 
 - **CI** runs the synthetic basin (`examples/synthetic`, 60 × 80 cells) through the whole
-  chain in the QGIS image, with physical checks and a golden summary.
+  chain in the QGIS image, with physical checks and a golden summary, then through the
+  QGIS model (`processing.run` and `qgis_process`) and checks the maps are identical.
 - **project1 regression** (local only, project1 is private):
   `scripts/regress-project1.sh [PROJECT1_DIR] [OUTPUT_DIR]` rebuilds all maps from the
   base maps with the options ArcView used (`regression/project1.toml`, from the
