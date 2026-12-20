@@ -5,10 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "rffm-data-pipeline"
 version = "0.1.0"
-description = "RFFM data ingestion, validation and preprocessing."
+description = "RFFM data ingestion, validation and preprocessing, including map preparation with QGIS."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["numpy>=1.26"]
+
+[project.scripts]
+rffm-maps = "rffm_data_pipeline.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
@@ -25,6 +28,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["qgis: needs qgis_process (run inside the QGIS Docker image)"]
 
 [tool.coverage.run]
 source = ["rffm_data_pipeline"]

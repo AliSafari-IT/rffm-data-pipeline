@@ -1,0 +1,146 @@
+"""Run the map-preparation stage for a project: terrain step, then the model recipe."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .. import __version__
+from .config import ProjectConfig
+from .grid import Grid, write_ascii
+from .qgis import QgisProcess
+from .recipes import RecipeInputs, get_recipe
+from .terrain import TerrainMaps, load_base_map, run_terrain
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class PrepareResult:
+    output_dir: Path
+    maps: dict[str, Path]
+    intermediate: dict[str, Path] = field(default_factory=dict)
+    manifest: Path | None = None
+    terrain: TerrainMaps | None = None
+
+
+def prepare_maps(
+    config: ProjectConfig | str | Path,
+    output_dir: str | Path | None = None,
+    qgis: QgisProcess | None = None,
+    keep_work: bool = False,
+) -> PrepareResult:
+    """Derive all maps of a project and write them as ESRI ASCII grids.
+
+    ``config`` is a :class:`ProjectConfig`, a ``maps.toml`` file or a project folder.
+    Model maps go to ``output_dir``; intermediates to ``output_dir/intermediate``; a
+    ``manifest.json`` records inputs (with SHA-256), options, tools and map statistics.
+    """
+    cfg = config if isinstance(config, ProjectConfig) else ProjectConfig.load(config, output_dir)
+    out = Path(output_dir) if output_dir else cfg.output_dir
+    out.mkdir(parents=True, exist_ok=True)
+    qgis = qgis or QgisProcess()
+    recipe = get_recipe(cfg.model)
+    started = time.time()
+
+    work = Path(tempfile.mkdtemp(prefix="rffm-maps-"))
+    try:
+        terrain = run_terrain(cfg, qgis, work)
+        landuse = soil = None
+        if recipe.needs_landuse:
+            landuse = _aligned(cfg.landuse, "landuse", terrain)
+        if recipe.needs_soil:
+            soil = _aligned(cfg.soil, "soil", terrain)
+        options = dict(cfg.model_options)
+        if options.get("tables"):
+            options["tables"] = str(cfg.root / Path(options["tables"]).expanduser())
+        table_dirs = [cfg.root / "tables"]
+        result = recipe.build(RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs))
+    finally:
+        if keep_work:
+            log.info("work files kept in %s", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+    written = {name: write_ascii(out / f"{name}.asc", grid) for name, grid in result.maps.items()}
+    inter = {
+        name: write_ascii(out / "intermediate" / f"{name}.asc", grid)
+        for name, grid in result.intermediate.items()
+    }
+    manifest = {
+        "stage": "map-preparation",
+        "package": f"rffm-data-pipeline {__version__}",
+        "qgis": qgis.version(),
+        "project": cfg.name,
+        "model": recipe.name,
+        "runtime_s": round(time.time() - started, 1),
+        "inputs": {
+            name: {"path": str(p), "sha256": _sha256(p)}
+            for name, p in [
+                ("elevation", cfg.elevation),
+                ("landuse", cfg.landuse),
+                ("soil", cfg.soil),
+                *[(f"stations_{k}", v) for k, v in cfg.stations.items()],
+            ]
+            if p is not None
+        },
+        "terrain": {
+            "fill": cfg.terrain.fill,
+            "direction": cfg.terrain.direction,
+            "stream_threshold": cfg.terrain.stream_threshold,
+            "subcatchment_threshold": cfg.terrain.link_threshold,
+            "min_slope": cfg.terrain.min_slope,
+            "outlet": cfg.terrain.outlet,
+            "outlet_cell": terrain.outlet_cell,
+            "cells": int(terrain.mask.sum()),
+            "links": int(terrain.links.max()),
+            "max_stream_order": int(terrain.stream_order.max()),
+        },
+        "model_options": cfg.model_options,
+        "tables": result.tables,
+        "notes": terrain.notes + result.notes,
+        "maps": {name: _stats(grid) for name, grid in result.maps.items()},
+    }
+    manifest_path = out / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n")
+    return PrepareResult(out, written, inter, manifest_path, terrain)
+
+
+def _aligned(path: Path | None, name: str, terrain: TerrainMaps) -> Grid:
+    if path is None:
+        raise ValueError(f"[inputs] needs '{name}' for this model")
+    grid = load_base_map(path)
+    if not grid.lattice.same_as(terrain.lattice):
+        raise ValueError(
+            f"{name} map {path} does not share the elevation grid's extent and cell size"
+        )
+    return Grid(grid.data, terrain.lattice)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _stats(grid: Grid) -> dict[str, float | int]:
+    v = grid.as_float()
+    v = v[~np.isnan(v)]
+    if v.size == 0:
+        return {"cells": 0}
+    return {
+        "cells": int(v.size),
+        "min": float(v.min()),
+        "max": float(v.max()),
+        "mean": float(v.mean()),
+    }

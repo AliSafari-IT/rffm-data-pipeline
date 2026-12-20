@@ -1,0 +1,16 @@
+# WetSpa default soil parameters per USDA texture class (WetSpa manual 2009, Table 3.1,
+# as in the extension's soil_remap.dbf). Scaled integers, as in the .dbf:
+# ks mm/h x100, porosity/fc/rm/wp m3/m3 x1000, p_index x10, max_s % , g_arith/g_geo mm.
+soiltype,soil,ks,porosity,fc,p_index,rm,wp,g_arith,g_geo,max_s
+1,sand,20880,437,62,34,20,24,101,46,95
+2,loamy sand,6120,437,105,39,35,47,147,63,92
+3,sandy loam,2592,453,190,45,41,85,248,127,91
+4,silt loam,1332,501,284,50,15,135,312,118,93
+5,silt,684,482,258,37,15,126,375,108,94
+6,loam,558,463,232,58,27,116,485,203,97
+7,sandy clay loam,432,398,244,72,68,136,617,263,83
+8,silt clay loam,230,471,342,83,40,210,533,259,84
+9,clay loam,151,464,310,83,75,187,720,345,92
+10,sandy clay,119,430,321,96,109,221,768,302,75
+11,silt clay,90,479,371,104,56,251,812,375,88
+12,clay,60,475,378,121,90,251,890,407,81

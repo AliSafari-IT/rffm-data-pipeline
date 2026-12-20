@@ -1,0 +1,21 @@
+# WetSpa default land-use parameters per IGBP class (WetSpa manual 2009, Table 3.2).
+# Scaled integers, as in the extension's landuse_remap.dbf: root m x10, manning x100,
+# i_max/i_min mm x100, fraction %, lai_max/lai_min x10.
+category,cover,root,manning,i_max,i_min,fraction,lai_max,lai_min
+1,Evergreen Needleleaf Forest,10,40,200,50,80,60,50
+2,Evergreen Broadleaf Forest,10,60,300,50,90,60,50
+3,Deciduous Needleleaf Forest,10,40,200,50,80,60,10
+4,Deciduous Broadleaf Forest,10,80,300,50,80,60,10
+5,Mixed Forest,10,55,300,50,83,60,30
+6,Closed Shrublands,8,40,300,50,80,60,10
+7,Open Shrublands,8,40,200,50,80,60,10
+8,Woody Savannah,10,50,300,50,80,60,8
+9,Savannahs,8,40,200,50,80,60,5
+10,Grasslands,8,30,200,50,80,20,5
+11,Permanent Wetlands,5,50,100,20,80,60,5
+12,Croplands,8,35,200,50,85,60,5
+13,Urban and Built-Up,5,5,0,0,0,0,0
+14,Cropland / Natural Vegetation Mosaic,8,35,200,50,83,40,5
+15,Snow and Ice,1,5,0,0,0,0,0
+16,Barren or Sparsely Vegetated,5,10,100,20,5,20,5
+17,Water Bodies,1,5,0,0,0,0,0

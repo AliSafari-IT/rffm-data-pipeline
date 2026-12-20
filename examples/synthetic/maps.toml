@@ -1,0 +1,24 @@
+# Synthetic basin for tests and CI: rffm-maps prepare examples/synthetic
+[project]
+name = "synthetic"
+model = "wetspa"
+crs = "EPSG:32631"
+
+[inputs]
+elevation = "data/elevation.asc"
+landuse = "data/landuse.asc"
+soil = "data/soil.asc"
+
+[inputs.stations]
+p = "stations/precip.geojson"
+e = "stations/pet.geojson"
+
+[terrain]
+outlet = [500915.0, 4500015.0]   # south edge of the main valley; snapped to the stream
+stream_threshold = 20
+subcatchment_threshold = 150
+min_slope = 0.01
+
+[wetspa]
+radius_frequency = "T2"
+initial_moisture = { min_saturation = 0.2 }
