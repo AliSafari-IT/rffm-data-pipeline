@@ -64,13 +64,13 @@ def _delimiter(header: str) -> str | None:
     return None
 
 
-def read_rows(path: Path) -> tuple[list[str], list[list[str]]]:
+def read_rows(path: Path, whitespace: bool = False) -> tuple[list[str], list[list[str]]]:
     """Header names (as written) and rows of a delimited text file; ``#`` lines skipped."""
     with open(path, encoding="utf-8-sig") as fh:
         lines = [ln.rstrip("\r\n") for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
     if not lines:
         raise SeriesError(f"{path}: empty")
-    delim = _delimiter(lines[0])
+    delim = None if whitespace else _delimiter(lines[0])
     header = _split(lines[0], delim)
     rows = [_split(ln, delim) for ln in lines[1:]]
     for i, row in enumerate(rows, start=2):
@@ -136,10 +136,16 @@ def parts_to_times(columns: dict[str, Sequence[str]]) -> np.ndarray:
         minutes += np.array([float(v) for v in columns["hour"]]) * 60
     if "minute" in columns:
         minutes += np.array([float(v) for v in columns["minute"]])
-    dates = np.array(
-        [f"{y:04d}-{m:02d}-{d:02d}" for y, m, d in zip(year, month, day, strict=True)],
-        dtype="datetime64[m]",
-    )
+    texts = [f"{y:04d}-{m:02d}-{d:02d}" for y, m, d in zip(year, month, day, strict=True)]
+    try:
+        dates = np.array(texts, dtype="datetime64[m]")
+    except ValueError:
+        for i, text in enumerate(texts):
+            try:
+                np.datetime64(text)
+            except ValueError:
+                raise SeriesError(f"data row {i + 1}: no such date {text}") from None
+        raise
     return dates + np.rint(minutes).astype("timedelta64[m]")
 
 
@@ -242,10 +248,15 @@ def read_wetspa(
     missing_values: Sequence[float] = (),
     scale: float = 1.0,
 ) -> dict[str, Series]:
-    """A WetSpa station table; column k becomes the station whose column number is k."""
-    header, rows = read_rows(path)
-    if [h.lower() for h in header[:4]] != ["year", "month", "day", "hour"]:
-        raise SeriesError(f"{path}: a WetSpa table starts with year month day hour")
+    """A WetSpa station table; column k becomes the station whose column number is k.
+
+    As in the WetSpa core, the columns are taken by position (legacy headers vary, e.g.
+    ``year month date hour``): year, month, day, hour, then the stations, separated by
+    any mix of tabs and spaces.
+    """
+    header, rows = read_rows(path, whitespace=True)
+    if len(header) < 5:
+        raise SeriesError(f"{path}: a WetSpa table has year, month, day, hour and stations")
     times = parts_to_times({p: [r[i] for r in rows] for i, p in enumerate(PART_NAMES[:4])})
     out = {}
     for k in range(1, len(header) - 3):

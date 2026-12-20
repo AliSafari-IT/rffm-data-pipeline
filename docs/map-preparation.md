@@ -36,6 +36,9 @@ result = prepare_maps("path/to/project")  # reads path/to/project/maps.toml
 result.maps["t0_h"]  # Path of t0_h.asc
 ```
 
+The station tables (P, PET, T, Q) come from the [forcing stage](forcing.md):
+`rffm-maps forcing PROJECT`.
+
 CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps compare NEW REFERENCE`,
 `rffm-maps tables FOLDER` (copy the default WetSpa tables for editing),
 `rffm-maps synthetic FOLDER`, `rffm-maps qgis-plugin` (see

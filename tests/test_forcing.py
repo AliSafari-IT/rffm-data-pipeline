@@ -84,6 +84,14 @@ def test_read_layouts(tmp_path):
     assert str(wet["2"].times[1]) == "2001-01-01T06:00"
 
 
+def test_wetspa_table_with_impossible_date(tmp_path):
+    (tmp_path / "P.txt").write_text(
+        "year\tmonth\tdate\thour\t1\n2011\t2\t28\t0\t1\n2011\t2\t29\t0  \t2\n"
+    )
+    with pytest.raises(SeriesError, match="data row 2: no such date 2011-02-29"):
+        read_wetspa(tmp_path / "P.txt")
+
+
 def test_series_errors(tmp_path):
     (tmp_path / "dup.csv").write_text("time,a\n2001-01-01,1\n2001-01-01,2\n")
     with pytest.raises(SeriesError, match="repeated time"):

@@ -54,6 +54,15 @@ jobs:
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
             rffm-data-pipeline:ci prepare examples/synthetic -o out/synthetic
           test -f out/synthetic/t0_h.asc && test -f out/synthetic/thiessen_p.asc
+      - name: rffm-maps forcing examples/synthetic (checked against its Thiessen grids)
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo --entrypoint bash \
+            rffm-data-pipeline:ci -c '
+            set -e
+            rm -rf /tmp/p && cp -r examples/synthetic /tmp/p && cp -r out/synthetic /tmp/p/maps
+            rffm-maps forcing /tmp/p -o out/forcing
+            python3 -c "import json; r = json.load(open(\"out/forcing/forcing.json\"));
+          assert r[\"tables\"][\"P.txt\"][\"thiessen\"][\"columns_used\"] == [1, 2, 3]"'
       - name: QGIS model rffm:mappreparation on examples/synthetic, same maps as the CLI
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
@@ -73,4 +82,5 @@ jobs:
           path: |
             out/synthetic
             out/model
+            out/forcing
           retention-days: 7
