@@ -36,7 +36,8 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
 per-station CSV files, or legacy WetSpa tables) into WetSpa's station tables `P.txt`,
 `PET.txt`, `T.txt` and `Q.txt`. It aggregates them to the model step, matches them to
 the Thiessen grids' station columns, fills gaps by rule and writes a `forcing.json`
-report. No GIS is needed. See [docs/forcing.md](docs/forcing.md).
+report. Without PET records it computes PET from air temperature (Hargreaves, Oudin or
+Hamon). No GIS is needed. See [docs/forcing.md](docs/forcing.md).
 
 ```bash
 rffm-maps forcing examples/synthetic -o out/forcing

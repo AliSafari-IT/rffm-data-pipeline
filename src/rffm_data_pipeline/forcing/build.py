@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ import numpy as np
 
 from .. import __version__
 from ..maps.grid import read_ascii
+from . import pet
 from .config import DischargeTable, ForcingConfig, StationTable
 from .series import Series, SeriesError, read_series
 from .stations import Station, StationError, read_stations
@@ -111,7 +112,9 @@ def station_matrix(table: StationTable, steps: Steps):
     where = f"[forcing.{table.variable}]"
     if table.stations is not None:
         try:
-            stations = read_stations(table.stations, table.id_field, table.column_field)
+            stations = read_stations(
+                table.stations, table.id_field, table.column_field, table.latitude_field
+            )
         except StationError as exc:
             raise ForcingError(f"{where}: {exc}") from None
     elif table.layout == "wetspa":
@@ -136,14 +139,34 @@ def station_matrix(table: StationTable, steps: Steps):
         )
     unused = [sid for sid in series if sid not in {s.id for s in stations}]
 
+    extremes = None
+    if table.method and table.tmin_series is not None:
+        extremes = tuple(
+            _read(replace(table, series=path, layout=table.layout))
+            for path in (table.tmin_series, table.tmax_series)
+        )
     matrix = np.full((len(stations), steps.n), np.nan)
     per_station = []
     for i, st in enumerate(stations):
+        raw = series[st.id]
+        if table.method:
+            values, interval, pet_info = pet_steps(table, st, raw, extremes, steps, where)
+            matrix[i] = values
+            per_station.append(
+                {
+                    "column": st.column,
+                    "station": st.id,
+                    "raw_interval_min": interval,
+                    "complete_steps": int(np.isfinite(values).sum()),
+                    **pet_info,
+                    "filled": {},
+                }
+            )
+            continue
         values, counts, interval = _steps_of(
-            series[st.id], table, steps, table.spec.how, f"{where} station {st.id}"
+            raw, table, steps, table.spec.how, f"{where} station {st.id}"
         )
         matrix[i] = values
-        raw = series[st.id]
         inside = (raw.times >= steps.start) & (
             raw.times <= steps.start + np.timedelta64(steps.n * steps.dt, "m")
         )
@@ -203,11 +226,86 @@ def station_matrix(table: StationTable, steps: Steps):
         "series_sha256": _sha256(table.series),
         "stations_layer": str(table.stations) if table.stations else None,
         "aggregation": table.spec.how,
+        "method": table.method or "measured",
         "fill": table.fill,
         "columns": per_station,
         "unused_series": unused,
     }
     return matrix, [str(s.column) for s in stations], report
+
+
+def pet_steps(
+    table: StationTable,
+    station: Station,
+    raw: Series,
+    extremes: tuple[dict[str, Series], dict[str, Series]] | None,
+    steps: Steps,
+    where: str,
+) -> tuple[np.ndarray, int, dict[str, Any]]:
+    """PET per model step for one station, computed from its air temperatures.
+
+    Temperatures are taken to days (mean, and minimum and maximum of sub-daily values
+    unless ``tmin_series`` and ``tmax_series`` give them); daily PET is then split evenly
+    over sub-daily steps or summed into multi-day steps. NaN where a day is incomplete.
+    """
+    where = f"{where} station {station.id}"
+    if steps.dt % 1440 and 1440 % steps.dt:
+        raise ForcingError(f"{where}: PET is daily; the model step must divide or be whole days")
+    if steps.start != steps.start.astype("datetime64[D]"):
+        raise ForcingError(f"{where}: computed PET needs steps that start at midnight")
+    ndays = -(-steps.n * steps.dt // 1440)
+    days = Steps(steps.start, 1440, ndays)
+    latitude = station.latitude if table.latitude_field else table.latitude
+
+    interval = None
+    tmean = tmin = tmax = None
+    if extremes is not None:
+        tables = []
+        for name, data in zip(("tmin_series", "tmax_series"), extremes, strict=True):
+            if station.id not in data:
+                raise ForcingError(f"{where}: no series in {name}")
+            vals, _, interval = _steps_of(data[station.id], table, days, "mean", where)
+            tables.append(vals)
+        tmin, tmax = tables
+        tmean = (tmin + tmax) / 2
+    if table.method != "hargreaves" or extremes is None:
+        tmean_raw, _, interval = _steps_of(raw, table, days, "mean", where)
+        if extremes is None:
+            tmean = tmean_raw
+        if table.method == "hargreaves" and extremes is None:
+            if interval >= 1440:
+                raise ForcingError(
+                    f"{where}: hargreaves needs the daily temperature range; daily means do not "
+                    "give it: set tmin_series and tmax_series, or give sub-daily temperatures"
+                )
+            tmin, _, _ = _steps_of(raw, table, days, "min", where)
+            tmax, _, _ = _steps_of(raw, table, days, "max", where)
+    try:
+        daily = pet.daily_pet(
+            table.method, days.starts(), latitude, tmean, tmin, tmax, table.factor
+        )
+    except ValueError as exc:
+        raise ForcingError(f"{where}: {exc}") from None
+
+    if steps.dt == 1440:
+        values = daily[: steps.n]
+    elif steps.dt < 1440:
+        per_day = 1440 // steps.dt
+        values = np.repeat(daily / per_day, per_day)[: steps.n]
+    else:
+        per_step = steps.dt // 1440
+        values = daily[: steps.n * per_step].reshape(steps.n, per_step).sum(axis=1)
+    info = {
+        "method": table.method,
+        "latitude": latitude,
+        "factor": table.factor,
+        "temperature_days": int(np.isfinite(tmean).sum()) if tmean is not None else None,
+        "days": ndays,
+        "mean_temperature": float(np.nanmean(tmean)) if tmean is not None else None,
+    }
+    if tmin is not None:
+        info["mean_daily_range"] = float(np.nanmean(tmax - tmin))
+    return values, interval, info
 
 
 def discharge_series(gauge: DischargeTable, steps: Steps):

@@ -26,6 +26,7 @@ class Station:
     column: int
     x: float
     y: float
+    latitude: float | None = None  # degrees, from the layer's latitude field
 
 
 def station_id(value) -> str:
@@ -103,7 +104,10 @@ def _records(path: Path) -> list[tuple[dict, float, float]]:
 
 
 def read_stations(
-    path: str | Path, id_field: str = "ID", column_field: str = "NR1"
+    path: str | Path,
+    id_field: str = "ID",
+    column_field: str = "NR1",
+    latitude_field: str | None = None,
 ) -> list[Station]:
     """Stations of a layer, sorted by column.
 
@@ -118,7 +122,18 @@ def read_stations(
         col = _pick(props, column_field)
         column = int(float(col)) if col not in (None, "") else n
         sid = _pick(props, id_field)
-        stations.append(Station(station_id(sid if sid not in (None, "") else column), column, x, y))
+        lat = _pick(props, latitude_field)
+        if latitude_field and lat in (None, ""):
+            raise StationError(f"{path}: no latitude ({latitude_field}) for station {sid}")
+        stations.append(
+            Station(
+                station_id(sid if sid not in (None, "") else column),
+                column,
+                x,
+                y,
+                float(lat) if lat not in (None, "") else None,
+            )
+        )
     if not stations:
         raise StationError(f"{path}: no stations")
     columns = [s.column for s in stations]
