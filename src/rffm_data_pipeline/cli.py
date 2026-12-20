@@ -157,12 +157,26 @@ def _parse_time(text: str | None):
     return datetime.fromisoformat(text) if text else None
 
 
-def _dmip2_precip(args: argparse.Namespace) -> int:
-    from .dmip2.precip import convert_precip, window_for
+def _window(args: argparse.Namespace):
+    """HRAP window and cell mask (or None) from --basin, --bbox, --hrap-window, --boundary."""
+    from .dmip2.precip import window_for
 
+    if getattr(args, "boundary", None):
+        from .dmip2.basins import cells_touching, read_boundary, window_of_boundary
+
+        rings = read_boundary(args.boundary)
+        window = window_of_boundary(rings)
+        return window, cells_touching(window, rings)
     window = window_for(
         args.basin, _parse_numbers(args.bbox), _parse_numbers(args.hrap_window, int)
     )
+    return window, None
+
+
+def _dmip2_precip(args: argparse.Namespace) -> int:
+    from .dmip2.precip import convert_precip
+
+    window, keep = _window(args)
     report = convert_precip(
         args.sources,
         args.output,
@@ -170,6 +184,7 @@ def _dmip2_precip(args: argparse.Namespace) -> int:
         _parse_time(args.start),
         _parse_time(args.end),
         lonlat=args.lonlat,
+        keep=keep,
     )
     w = report["window"]
     print(
@@ -200,11 +215,78 @@ def _dmip2_soil(args: argparse.Namespace) -> int:
     return 0
 
 
-def _add_window(s: argparse.ArgumentParser) -> None:
+def _dmip2_aorc(args: argparse.Namespace) -> int:
+    from .dmip2.aorc import convert_aorc
+
+    window, keep = _window(args)
+    start, end = _parse_time(args.start), _parse_time(args.end)
+    variables = tuple(v.strip() for v in args.variables.split(","))
+    report = convert_aorc(
+        args.output, window, start, end, variables, args.lonlat, workers=args.workers, keep=keep
+    )
+    w = report["window"]
+    print(
+        f"AORC {report['start']} to {report['end']}: {report['hours']} hours on {w['cells']} "
+        f"HRAP cells ({report['aorc_cells']} AORC cells)"
+    )
+    for info in report["variables"].values():
+        print(f"  {info['file']}: {info['hours_written']} hours, {info['hours_missing']} missing")
+    print(f"written to {args.output}")
+    return 0
+
+
+def _dmip2_usgs(args: argparse.Namespace) -> int:
+    from .dmip2.streamflow import write_wide_csv
+    from .dmip2.usgs import fetch_gauge
+
+    start, end = _parse_time(args.start), _parse_time(args.end)
+    raw = Path(args.raw_dir) if args.raw_dir else None
+    series = [fetch_gauge(g, start, end, raw_dir=raw) for g in args.gauges]
+    path = write_wide_csv(args.output, series)
+    for s in series:
+        missing = int(sum(v != v for v in s.values))
+        print(f"  {s.name}: {s.values.size} hours, {missing} missing")
+    print(f"written to {path}")
+    return 0
+
+
+def _dmip2_boundary(args: argparse.Namespace) -> int:
+    from .dmip2.basins import fetch_basin
+
+    for g in args.gauges:
+        print(f"  {fetch_basin(g, args.folder)}")
+    return 0
+
+
+def _dmip2_dem(args: argparse.Namespace) -> int:
+    from .dmip2.dem import download_tiles
+    from .dmip2.precip import BASIN_BOXES
+
+    if args.boundary:
+        from .dmip2.basins import bounds, read_boundary
+
+        bbox = bounds(read_boundary(args.boundary))
+    elif args.bbox:
+        bbox = _parse_numbers(args.bbox)
+    elif args.basin:
+        bbox = BASIN_BOXES[args.basin.lower()]
+    else:
+        raise ValueError("give --basin, --bbox or --boundary")
+    report = download_tiles(args.folder, bbox, force=args.force)
+    failed = 0
+    for t in report["tiles"]:
+        print(f"  {t['result']:<12} {t['tile']}")
+        failed += t["result"] not in ("downloaded", "kept")
+    return 1 if failed else 0
+
+
+def _add_window(s: argparse.ArgumentParser, boundary: bool = True) -> None:
     g = s.add_mutually_exclusive_group()
     g.add_argument("--basin", help="window preset: illinois or blue")
     g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max (degrees)")
     g.add_argument("--hrap-window", help="x0,y0,x1,y1 HRAP cells (inclusive)")
+    if boundary:
+        g.add_argument("--boundary", help="basin polygon (GeoJSON): only the cells it touches")
 
 
 def _dmip2_parser(sub) -> None:
@@ -235,10 +317,42 @@ def _dmip2_parser(sub) -> None:
     s.add_argument("--lonlat", action="store_true", help="stations in degrees, not HRAP m")
     s.set_defaults(func=_dmip2_precip)
 
+    s = dsub.add_parser("aorc", help="AORC hourly precipitation/temperature on HRAP cells")
+    s.add_argument("-o", "--output", required=True, help="output folder")
+    _add_window(s)
+    s.add_argument("--start", required=True, help="first end-of-hour time (UTC), ISO")
+    s.add_argument("--end", required=True, help="last end-of-hour time (UTC), ISO")
+    s.add_argument("--variables", default="precipitation,temperature")
+    s.add_argument("--lonlat", action="store_true", help="stations in degrees, not HRAP m")
+    s.add_argument("--workers", type=int, default=8, help="parallel downloads")
+    s.set_defaults(func=_dmip2_aorc)
+
+    s = dsub.add_parser("usgs", help="USGS instantaneous discharge as hourly means (m³/s)")
+    s.add_argument("gauges", nargs="+", help="DMIP2 ids (talo2, eldo2, ...) or USGS sites")
+    s.add_argument("-o", "--output", required=True, help="CSV to write (wide layout)")
+    s.add_argument("--start", required=True, help="first end-of-hour time (UTC), ISO")
+    s.add_argument("--end", required=True, help="last end-of-hour time (UTC), ISO")
+    s.add_argument("--raw-dir", help="keep the NWIS responses here")
+    s.set_defaults(func=_dmip2_usgs)
+
+    s = dsub.add_parser("boundary", help="basin boundaries of gauges from the USGS NLDI")
+    s.add_argument("gauges", nargs="+", help="DMIP2 ids or USGS sites")
+    s.add_argument("-o", "--folder", required=True)
+    s.set_defaults(func=_dmip2_boundary)
+
+    s = dsub.add_parser("dem", help="download USGS 3DEP 1 arc-second DEM tiles")
+    s.add_argument("-o", "--folder", required=True)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--basin", help="illinois or blue")
+    g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max (degrees)")
+    g.add_argument("--boundary", help="basin polygon (GeoJSON)")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(func=_dmip2_dem)
+
     s = dsub.add_parser("soil", help="STATSGO texture grid to WetSpa soil classes")
     s.add_argument("grid", help="texture grid on the HRAP grid (.asc or .asc.gz), e.g. stxtclip")
     s.add_argument("-o", "--output", required=True, help=".asc to write")
-    _add_window(s)
+    _add_window(s, boundary=False)
     s.add_argument("--hrap-units", action="store_true", help="keep HRAP units, no .prj")
     s.set_defaults(func=_dmip2_soil)
 

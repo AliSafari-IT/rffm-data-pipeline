@@ -100,15 +100,16 @@ def convert_precip(
     start: datetime | None = None,
     end: datetime | None = None,
     lonlat: bool = False,
+    keep: np.ndarray | None = None,
 ) -> dict:
     """Write the precipitation of HRAP ``window`` ``(x0, y0, x1, y1)`` as station series.
 
     ``start`` and ``end`` (inclusive) bound the end-of-hour times; by default the
-    period of the files found. Hours without a file are written as missing.
+    period of the files found. Hours without a file are written as missing. ``keep``
+    limits the series to some cells of the window (see :func:`hrap_cells`).
     """
     x0, y0, x1, y1 = window
-    if x1 < x0 or y1 < y0:
-        raise ValueError(f"empty HRAP window {window}")
+    hx, hy, names = hrap_cells(window, keep)
     index = index_sources(sources)
     if not index:
         raise ValueError("no xmrg files found (names xmrgMMDDYYYYHHz)")
@@ -118,10 +119,6 @@ def convert_precip(
         raise ValueError("end is before start")
     out = Path(output)
     out.mkdir(parents=True, exist_ok=True)
-
-    hx, hy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
-    hx, hy = hx.ravel(), hy.ravel()  # south row first, west to east
-    names = [f"h{x}_{y}" for x, y in zip(hx, hy, strict=True)]
 
     hours = int((end - start) / timedelta(hours=1)) + 1
     missing_hours: list[str] = []
@@ -151,6 +148,8 @@ def convert_precip(
                     fh.write(f"{stamp},{empty}\n")
                     continue
                 vals = grid.window(x0, y0, x1, y1).ravel()
+                if keep is not None:
+                    vals = vals[keep]
                 ok = ~np.isnan(vals)
                 if not ok.all():
                     partial += 1
@@ -162,33 +161,11 @@ def convert_precip(
         for tar in tars.values():
             tar.close()
 
-    lon, lat = hrap_to_lonlat(hx + 0.5, hy + 0.5)
-    if lonlat:
-        px, py = lon, lat
-    else:
-        px, py = hrap_to_xy(hx + 0.5, hy + 0.5)
-    features = [
-        {
-            "type": "Feature",
-            "properties": {
-                "ID": names[i],
-                "NR1": i + 1,
-                "hrap_x": int(hx[i]),
-                "hrap_y": int(hy[i]),
-                "lon": round(float(lon[i]), 6),
-                "lat": round(float(lat[i]), 6),
-            },
-            "geometry": {"type": "Point", "coordinates": [float(px[i]), float(py[i])]},
-        }
-        for i in range(hx.size)
-    ]
-    layer = {"type": "FeatureCollection", "features": features}
-    if not lonlat:
-        layer["crs_proj4"] = HRAP_PROJ4
-    (out / "stations_hrap.geojson").write_text(json.dumps(layer, indent=1) + "\n")
+    write_stations(out / "stations_hrap.geojson", hx, hy, lonlat)
 
     report = {
         "window": {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "cells": int(hx.size)},
+        "cells_selected_by_boundary": keep is not None,
         "start": start.strftime("%Y-%m-%dT%H:00"),
         "end": end.strftime("%Y-%m-%dT%H:00"),
         "hours": hours,
@@ -203,6 +180,57 @@ def convert_precip(
     }
     (out / "precip_hrap.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
+
+
+def hrap_cells(
+    window: tuple[int, int, int, int], keep: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """HRAP columns, rows and station names of a window's cells, south row first.
+
+    ``keep`` (a mask over the window's cells, e.g. from :func:`.basins.cells_touching`)
+    selects a subset.
+    """
+    x0, y0, x1, y1 = window
+    if x1 < x0 or y1 < y0:
+        raise ValueError(f"empty HRAP window {window}")
+    hx, hy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+    hx, hy = hx.ravel(), hy.ravel()
+    if keep is not None:
+        if keep.size != hx.size:
+            raise ValueError("cell mask does not match the window")
+        if not keep.any():
+            raise ValueError("no HRAP cell of the window is selected")
+        hx, hy = hx[keep], hy[keep]
+    return hx, hy, [f"h{x}_{y}" for x, y in zip(hx, hy, strict=True)]
+
+
+def write_stations(path: Path, hx: np.ndarray, hy: np.ndarray, lonlat: bool = False) -> Path:
+    """Station layer of HRAP cell centres: ``ID`` ``h<x>_<y>``, ``NR1`` 1..N."""
+    lon, lat = hrap_to_lonlat(hx + 0.5, hy + 0.5)
+    if lonlat:
+        px, py = lon, lat
+    else:
+        px, py = hrap_to_xy(hx + 0.5, hy + 0.5)
+    features = [
+        {
+            "type": "Feature",
+            "properties": {
+                "ID": f"h{int(hx[i])}_{int(hy[i])}",
+                "NR1": i + 1,
+                "hrap_x": int(hx[i]),
+                "hrap_y": int(hy[i]),
+                "lon": round(float(lon[i]), 6),
+                "lat": round(float(lat[i]), 6),
+            },
+            "geometry": {"type": "Point", "coordinates": [float(px[i]), float(py[i])]},
+        }
+        for i in range(hx.size)
+    ]
+    layer: dict = {"type": "FeatureCollection", "features": features}
+    if not lonlat:
+        layer["crs_proj4"] = HRAP_PROJ4
+    path.write_text(json.dumps(layer, indent=1) + "\n")
+    return path
 
 
 def window_for(
