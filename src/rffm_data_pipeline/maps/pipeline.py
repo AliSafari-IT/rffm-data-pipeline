@@ -55,10 +55,11 @@ def prepare_maps(
     try:
         terrain = run_terrain(cfg, qgis, work)
         landuse = soil = None
+        alignment: dict[str, str] = {}
         if recipe.needs_landuse:
-            landuse = _aligned(cfg.landuse, "landuse", terrain)
+            landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment)
         if recipe.needs_soil:
-            soil = _aligned(cfg.soil, "soil", terrain)
+            soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment)
         options = dict(cfg.model_options)
         if options.get("tables"):
             options["tables"] = str(cfg.root / Path(options["tables"]).expanduser())
@@ -102,6 +103,7 @@ def prepare_maps(
         },
         "model_options": cfg.model_options,
         "tables": result.tables,
+        "alignment": alignment,
         "notes": terrain.notes + result.notes,
         "maps": {name: _stats(grid) for name, grid in result.maps.items()},
     }
@@ -121,15 +123,28 @@ def write_maps(out: Path, result: RecipeOutput) -> tuple[dict[str, Path], dict[s
     return written, inter
 
 
-def _aligned(path: Path | None, name: str, terrain: TerrainMaps) -> Grid:
+def _aligned(
+    path: Path | None, name: str, terrain: TerrainMaps, crs: str | None, notes: dict[str, str]
+) -> Grid:
+    """A class map on the elevation grid; resampled (mode) when it is on another grid."""
     if path is None:
         raise ValueError(f"[inputs] needs '{name}' for this model")
     grid = load_base_map(path)
-    if not grid.lattice.same_as(terrain.lattice):
-        raise ValueError(
-            f"{name} map {path} does not share the elevation grid's extent and cell size"
-        )
-    return Grid(grid.data, terrain.lattice)
+    if grid.lattice.same_as(terrain.lattice):
+        notes[name] = "same grid as the elevation"
+        return Grid(grid.data, terrain.lattice)
+    from .gdalio import warp_to
+
+    src = grid.lattice
+    data = warp_to(path, terrain.lattice, crs, "mode")
+    if np.isnan(data[terrain.mask]).all():
+        raise ValueError(f"{name} map {path} does not overlap the elevation grid")
+    notes[name] = (
+        f"resampled (mode) from {src.ncols} x {src.nrows} cells of {src.cellsize:g} "
+        f"onto the elevation grid{f' in {crs}' if crs else ''}"
+    )
+    log.info("%s: %s", name, notes[name])
+    return Grid(data, terrain.lattice)
 
 
 def _sha256(path: Path) -> str:

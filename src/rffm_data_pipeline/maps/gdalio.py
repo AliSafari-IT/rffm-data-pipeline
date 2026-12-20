@@ -75,6 +75,39 @@ def read_any(path: str | Path) -> Grid:
     return Grid(arr, lat)
 
 
+def warp_to(
+    path: str | Path, lattice: Lattice, crs: str | None = None, resampling: str = "mode"
+) -> np.ndarray:
+    """Resample any GDAL raster onto ``lattice`` (float64, NaN for nodata).
+
+    ``crs`` is the lattice's CRS; a source without one is taken to be in it already (as
+    ESRI ASCII grids without a ``.prj`` are). ``mode`` suits class maps (land use, soil):
+    the most common class of the source cells in a target cell, or the nearest one when
+    the target cells are smaller.
+    """
+    gdal, _ = _gdal()
+    src = gdal.Open(str(path))
+    xmin, xmax, ymin, ymax = lattice.extent()
+    opts = {
+        "format": "MEM",
+        "outputBounds": (xmin, ymin, xmax, ymax),
+        "width": lattice.ncols,
+        "height": lattice.nrows,
+        "resampleAlg": resampling,
+        "outputType": gdal.GDT_Float64,
+        "dstNodata": NODATA,
+    }
+    if crs:
+        opts["dstSRS"] = crs
+        if not src.GetProjection():
+            opts["srcSRS"] = crs
+    ds = gdal.Warp("", src, **opts)
+    arr = ds.GetRasterBand(1).ReadAsArray().astype(np.float64)
+    arr[arr == NODATA] = np.nan
+    ds = src = None
+    return arr
+
+
 def vector_points(path: str | Path, field: str | None) -> list[tuple[float, float, int]]:
     """(x, y, value) of every point; value from ``field`` or 1..N in file order."""
     gdal, _ = _gdal()

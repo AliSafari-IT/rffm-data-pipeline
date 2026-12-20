@@ -8,6 +8,9 @@ tables from them and checks the result against the originals:
    stations' ids (and the columns shuffled), as a data provider would deliver them;
 3. the columns against the Thiessen grids in ``ArcView/Ascii``.
 
+It also lists what the forcing QC finds in the tables (invalid values are kept here, so
+that the rebuilt tables can still be compared with the originals).
+
     python regression/forcing_project1.py PROJECT1_DIR OUTPUT_DIR
 
 Prints a Markdown report (numbers only) and writes it to OUTPUT_DIR/forcing_report.md.
@@ -74,6 +77,21 @@ def compare(new: Path, ref: Path) -> dict:
     }
 
 
+def qc_rows(name: str, table: dict) -> list[str]:
+    """One QC row per station of a table's forcing.json entry."""
+    rows = []
+    for col in table.get("columns") or [table]:
+        qc, gaps = col["qc"], col["gaps"]
+        sid = col.get("station", col.get("gauge"))
+        suspect = ", ".join(f"{k} {v['count']}" for k, v in qc["suspect"].items() if v["count"])
+        warnings = "; ".join(w for w in table["qc_warnings"] if w.startswith(f"station {sid}:"))
+        rows.append(
+            f"| {name} | {sid} | {qc['invalid']['count']} | {suspect or 0} "
+            f"| {gaps['missing_steps']} | {gaps['longest_gap']} | {warnings} |"
+        )
+    return rows
+
+
 def main(project: Path, out: Path) -> int:
     out, project = out.resolve(), project.resolve()
     if out == REPO or REPO in out.parents:
@@ -87,6 +105,13 @@ def main(project: Path, out: Path) -> int:
         "| table | layout | rows new / ref | columns | times | equal (≤ 5e-4) | max abs diff "
         "| mean new / ref | Thiessen columns used |",
         "|---|---|---|---|---|---|---|---|---|",
+    ]
+    qc_lines = [
+        "",
+        "### QC of the project1 tables",
+        "",
+        "| table | station | invalid | suspect | missing steps | longest gap | warnings |",
+        "|---|---|---|---|---|---|---|",
     ]
     for variable, name, layer, start, end in TABLES:
         stations = read_stations(layers / layer, "id", "nr1")
@@ -111,7 +136,8 @@ def main(project: Path, out: Path) -> int:
                 extra = {"stations": str(csv)}
             section = {"series": str(series), "layout": layout,
                        "stations": str(layers / layer), "id_field": "id",
-                       "column_field": "nr1", "fill": [], **extra}  # fmt: skip
+                       "column_field": "nr1", "fill": [], "qc": {"invalid": "keep"},
+                       **extra}  # fmt: skip
             raw = {
                 "project": {"output_dir": str(project / "ArcView" / "Ascii")},
                 "forcing": {"dt_hours": 24, "start": start, "end": end, variable: section},
@@ -126,6 +152,8 @@ def main(project: Path, out: Path) -> int:
                 f"{c['equal']:.2%} | {c['max_abs']:.3g} | {c['mean_new']:.4g} / "
                 f"{c['mean_ref']:.4g} | {used} |"
             )
+            if layout == "wetspa":
+                qc_lines += qc_rows(name, result.report["tables"][name])
     for name, start, end in GAUGES:
         raw = {
             "forcing": {
@@ -145,7 +173,8 @@ def main(project: Path, out: Path) -> int:
             f"{c['equal']:.2%} | {c['max_abs']:.3g} | {c['mean_new']:.4g} / "
             f"{c['mean_ref']:.4g} | |"
         )
-    report = "\n".join(lines) + "\n"
+        qc_lines += qc_rows(name, result.report["tables"][name])
+    report = "\n".join(lines + qc_lines) + "\n"
     (out / "forcing_report.md").write_text(report)
     print(report)
     return 0

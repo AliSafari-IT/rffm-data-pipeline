@@ -23,9 +23,18 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
 ```
 
 A project is a folder with the base maps, station layers and a `maps.toml`
-(see [examples/synthetic/maps.toml](../examples/synthetic/maps.toml)). The three grids
-must share extent and cell size; station layers may be any OGR format (Shapefile,
-GeoPackage, GeoJSON).
+(see [examples/synthetic/maps.toml](../examples/synthetic/maps.toml)). The elevation grid
+sets the model grid: its extent, cell size and CRS (`[project] crs`). Station layers may be
+any OGR format (Shapefile, GeoPackage, GeoJSON).
+
+**Alignment.** Land-use and soil maps on the elevation grid are used as they are. A map on
+another grid (any GDAL raster: other cell size, extent or CRS) is resampled onto it with
+GDAL's `mode` rule, which keeps the classes: the most common class of the source cells
+in each model cell, or the class of the cell it lies in when the source is coarser. A
+source without a CRS of its own (an `.asc` without `.prj`) is taken to be in `[project]
+crs` already. `manifest.json` records what was done per map under `alignment`. Continuous
+inputs are derived on the elevation grid itself, so no other resampling rule is needed
+yet; gridded rainfall gets its own rule with rffm-wetspa#7.
 
 Python API (inside the image):
 
