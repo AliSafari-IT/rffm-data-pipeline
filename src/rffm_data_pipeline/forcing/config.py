@@ -18,6 +18,11 @@
     # interval_hours = 1            default: the most common spacing
     # fill = ["nearest"]            interpolate | nearest | zero, applied in order
 
+    [forcing.pet]                   # or computed from air temperature:
+    method = "hargreaves"           # hargreaves | oudin | hamon
+    series = "series/temperature"   # temperatures (°C); hargreaves takes the daily range
+    latitude = 50.8                 # degrees (or latitude_field in the station layer)
+
     [[forcing.discharge]]           # observed discharge, one table per gauge
     name = "outlet"                 # file Q.txt for the first gauge, Q_<name>.txt after
     series = "series/discharge.csv"
@@ -94,6 +99,13 @@ class StationTable(SeriesOptions):
     max_gap_steps: int = 3  # longest gap "interpolate" fills
     decimals: int = 3
     file: str = ""
+    # PET computed from air temperature (°C) instead of read: method and its inputs.
+    method: str | None = None  # hargreaves | oudin | hamon (see forcing/pet.py)
+    tmin_series: Path | None = None  # daily minimum temperatures (hargreaves)
+    tmax_series: Path | None = None  # daily maximum temperatures (hargreaves)
+    latitude: float | None = None  # degrees, for every station
+    latitude_field: str | None = None  # or per station, from the station layer
+    factor: float = 1.0  # multiplies the computed PET
 
     @property
     def spec(self) -> Variable:
@@ -197,16 +209,23 @@ class ForcingConfig:
 
 
 def _build(cls, section: dict[str, Any], where: str, rel):
-    if "series" not in section:
+    computed_from_extremes = (
+        section.get("method") and section.get("tmin_series") and section.get("tmax_series")
+    )
+    if "series" not in section and not computed_from_extremes:
         raise ConfigError(f"[{where}] needs 'series'")
     known = {f.name for f in fields(cls)} - {"variable", "fill", "file", "decimals"}
     extra = set(section) - known - {"fill", "file", "decimals"}
     if extra:
         raise ConfigError(f"[{where}] unknown keys: {', '.join(sorted(extra))}")
     kwargs = {k: v for k, v in section.items() if k in known}
-    kwargs["series"] = rel(kwargs["series"])
-    if kwargs.get("stations"):
-        kwargs["stations"] = rel(kwargs["stations"])
+    if "series" in kwargs:
+        kwargs["series"] = rel(kwargs["series"])
+    else:  # PET from tmin and tmax series only
+        kwargs["series"] = rel(section["tmin_series"])
+    for key in ("stations", "tmin_series", "tmax_series"):
+        if kwargs.get(key):
+            kwargs[key] = rel(kwargs[key])
     if cls is DischargeTable:
         kwargs.update({k: section[k] for k in ("file", "decimals") if k in section})
         if "station" in kwargs:
@@ -218,4 +237,17 @@ def _build(cls, section: dict[str, Any], where: str, rel):
         raise ConfigError(f"[{where}] timestamp must be 'auto', 'start' or 'end'")
     if not 0 < obj.min_coverage <= 1:
         raise ConfigError(f"[{where}] min_coverage must be in (0, 1]")
+    if getattr(obj, "method", None) is not None:
+        from .pet import METHODS
+
+        if where != "forcing.pet":
+            raise ConfigError(f"[{where}] 'method' only applies to [forcing.pet]")
+        if obj.method not in METHODS:
+            raise ConfigError(f"[{where}] method must be one of {', '.join(METHODS)}")
+        if obj.latitude is None and not obj.latitude_field:
+            raise ConfigError(f"[{where}] needs 'latitude' (degrees) or 'latitude_field'")
+        if obj.latitude is not None and not -90 < obj.latitude < 90:
+            raise ConfigError(f"[{where}] latitude must be between -90 and 90 degrees")
+        if (obj.tmin_series is None) != (obj.tmax_series is None):
+            raise ConfigError(f"[{where}] give both tmin_series and tmax_series, or neither")
     return obj

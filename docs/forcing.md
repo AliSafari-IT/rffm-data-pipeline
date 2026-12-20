@@ -80,6 +80,43 @@ Options of a table (all but `series` optional):
 | `max_gap_steps` | `3` | |
 | `decimals` | P, PET, Q `3`; T `2` | |
 | `file` | `P.txt` … | output file name |
+| `method`, `latitude`, `latitude_field`, `tmin_series`, `tmax_series`, `factor` | — | PET computed from temperature (`[forcing.pet]` only, see below) |
+
+## PET from air temperature
+
+Where a catchment has temperature records but no PET series, `PET.txt` can be computed:
+
+```toml
+[forcing.pet]
+method = "hargreaves"            # hargreaves | oudin | hamon
+series = "series/temperature"    # air temperature, °C, any layout and interval
+layout = "files"
+latitude = 50.8                  # degrees north (negative south), or:
+# latitude_field = "LAT"         per station, from the station layer
+# tmin_series = "series/tmin"    daily minimum and maximum (hargreaves); then
+# tmax_series = "series/tmax"    'series' is optional
+# factor = 1.0                   calibration factor on the result
+```
+
+| method | temperatures | formula (mm/day) |
+|---|---|---|
+| `hargreaves` | daily minimum and maximum | Hargreaves–Samani, FAO-56 eq. 52: 0.0023 (T + 17.8) √(Tmax − Tmin) · 0.408 Ra |
+| `oudin` | daily mean | Oudin et al. (2005): Ra / (λρ) · (T + 5) / 100, 0 below −5 °C |
+| `hamon` | daily mean | Hamon (1963) as in Lu et al. (2005): 0.1651 (N/12) ρsat · 1.2 |
+
+Ra (extraterrestrial radiation) and N (day length) come from the latitude and the day
+of year (FAO-56 eqs. 21–25, 34). Daily temperatures are the mean of the raw values of
+each day (with `min_coverage`). For `hargreaves` they are also the day's minimum and
+maximum, unless `tmin_series` and `tmax_series` give these; daily means alone give no
+range and are refused. The minimum and maximum of hourly or 3-hourly values understate
+the true range, so prefer measured daily extremes.
+
+Daily PET is spread evenly over sub-daily model steps or summed into multi-day steps,
+which must start at midnight. A missing temperature makes that day's PET missing, and the
+table's `fill` rules apply as for measured PET. `forcing.json` records the method,
+latitude, factor, mean temperature and mean daily range per station. Temperature-based
+PET is a fallback: calibrate `factor` against Penman–Monteith or pan data where
+available.
 
 Discharge tables take the same reading options plus `name` and `station` (the gauge's
 series id; not needed when the file holds one series). Their gaps are not filled:

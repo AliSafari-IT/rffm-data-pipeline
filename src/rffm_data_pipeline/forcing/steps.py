@@ -78,8 +78,8 @@ def to_steps(
     Each raw value covers ``interval`` minutes ending at its timestamp
     (``timestamp = "end"``, usual for gauges and loggers) or starting at it
     (``"start"``; ``"auto"``: see :func:`resolve_timestamp`). ``sum``
-    totals the values of a step and needs all of them; ``mean`` averages them and needs
-    ``min_coverage`` of them. Returns the step values (NaN where incomplete) and the
+    totals the values of a step and needs all of them; ``mean``, ``min`` and ``max``
+    need ``min_coverage`` of them. Returns the step values (NaN where incomplete) and the
     number of raw values per step.
     """
     if interval <= 0:
@@ -106,10 +106,15 @@ def to_steps(
     expected = steps.dt // interval
     if how == "sum":
         values = np.where(counts == expected, sums, np.nan)
-    elif how == "mean":
+    elif how in ("mean", "min", "max"):
         need = max(1, int(np.ceil(expected * min_coverage - 1e-9)))
-        with np.errstate(invalid="ignore", divide="ignore"):
-            values = np.where(counts >= need, sums / counts, np.nan)
+        if how == "mean":
+            with np.errstate(invalid="ignore", divide="ignore"):
+                values = sums / counts
+        else:
+            values = np.full(steps.n, np.inf if how == "min" else -np.inf)
+            (np.minimum if how == "min" else np.maximum).at(values, idx[keep], series.values[keep])
+        values = np.where(counts >= need, values, np.nan)
     else:
         raise StepError(f"unknown aggregation {how!r}")
     return values, counts
