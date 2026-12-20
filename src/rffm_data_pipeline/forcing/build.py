@@ -1,0 +1,264 @@
+"""Build the WetSpa forcing tables of a project (P.txt, PET.txt, T.txt, Q*.txt)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .. import __version__
+from ..maps.grid import read_ascii
+from .config import DischargeTable, ForcingConfig, StationTable
+from .series import Series, SeriesError, read_series
+from .stations import Station, StationError, read_stations
+from .steps import (
+    StepError,
+    Steps,
+    fill_interpolate,
+    fill_nearest,
+    infer_interval,
+    to_steps,
+    write_station_table,
+)
+
+log = logging.getLogger(__name__)
+
+MISSING_DISCHARGE = -999.0
+
+
+class ForcingError(ValueError):
+    """The forcing tables cannot be built from the given series."""
+
+
+@dataclass
+class ForcingResult:
+    output_dir: Path
+    tables: dict[str, Path]
+    manifest: Path
+    report: dict[str, Any] = field(default_factory=dict)
+
+
+def build_forcing(
+    config: ForcingConfig | str | Path, output_dir: str | Path | None = None
+) -> ForcingResult:
+    """Write the station tables of ``config`` and ``forcing.json`` to ``output_dir``."""
+    cfg = config if isinstance(config, ForcingConfig) else ForcingConfig.load(config, output_dir)
+    out = Path(output_dir) if output_dir else cfg.output_dir
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        steps = Steps.between(cfg.start, cfg.end, cfg.dt_hours)
+    except StepError as exc:
+        raise ForcingError(str(exc)) from None
+    labels = steps.labels(cfg.label)
+    written: dict[str, Path] = {}
+    report: dict[str, Any] = {
+        "stage": "forcing",
+        "package": f"rffm-data-pipeline {__version__}",
+        "dt_hours": cfg.dt_hours,
+        "steps": steps.n,
+        "first_row": str(labels[0]),
+        "last_row": str(labels[-1]),
+        "label": cfg.label,
+        "tables": {},
+    }
+    for table in cfg.tables:
+        matrix, names, info = station_matrix(table, steps)
+        if cfg.maps_dir is not None:
+            info["thiessen"] = check_thiessen(cfg.maps_dir, table, len(names))
+        path = write_station_table(out / table.file, labels, matrix, names, table.decimals)
+        written[table.file] = path
+        report["tables"][table.file] = info
+    for gauge in cfg.discharge:
+        values, info = discharge_series(gauge, steps)
+        path = write_station_table(
+            out / gauge.file, labels, values[None, :], ["q"], gauge.decimals, MISSING_DISCHARGE
+        )
+        written[gauge.file] = path
+        report["tables"][gauge.file] = info
+    manifest = out / "forcing.json"
+    manifest.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    return ForcingResult(out, written, manifest, report)
+
+
+def _read(opts, column_ids: dict[int, str] | None = None) -> dict[str, Series]:
+    options = opts.reader_options()
+    if opts.layout == "wetspa":
+        options["column_ids"] = column_ids
+    try:
+        return read_series(opts.series, opts.layout, **options)
+    except SeriesError as exc:
+        raise ForcingError(str(exc)) from None
+
+
+def _steps_of(series: Series, opts, steps: Steps, how: str, where: str):
+    try:
+        interval = (
+            int(round(opts.interval_hours * 60)) if opts.interval_hours else infer_interval(series)
+        )
+        values, counts = to_steps(series, steps, interval, opts.timestamp, how, opts.min_coverage)
+    except StepError as exc:
+        raise ForcingError(f"{where}: {exc}") from None
+    return values, counts, interval
+
+
+def station_matrix(table: StationTable, steps: Steps):
+    """Step values per column (columns × steps), column names and a report."""
+    where = f"[forcing.{table.variable}]"
+    if table.stations is not None:
+        try:
+            stations = read_stations(table.stations, table.id_field, table.column_field)
+        except StationError as exc:
+            raise ForcingError(f"{where}: {exc}") from None
+    elif table.layout == "wetspa":
+        stations = None
+    else:
+        raise ForcingError(
+            f"{where}: no station layer; set 'stations' or [inputs.stations] "
+            f"{table.spec.station_key}"
+        )
+    column_ids = {s.column: s.id for s in stations} if stations else None
+    series = _read(table, column_ids)
+    if stations is None:
+        stations = [Station(sid, int(sid), np.nan, np.nan) for sid in series]
+    columns = [s.column for s in stations]
+    if columns != list(range(1, len(columns) + 1)):
+        raise ForcingError(f"{where}: station columns must be 1..N without gaps, got {columns}")
+    absent = [s.id for s in stations if s.id not in series]
+    if absent:
+        raise ForcingError(
+            f"{where}: no series for station(s) {', '.join(absent)} in {table.series} "
+            f"(series ids: {', '.join(list(series)[:10])})"
+        )
+    unused = [sid for sid in series if sid not in {s.id for s in stations}]
+
+    matrix = np.full((len(stations), steps.n), np.nan)
+    per_station = []
+    for i, st in enumerate(stations):
+        values, counts, interval = _steps_of(
+            series[st.id], table, steps, table.spec.how, f"{where} station {st.id}"
+        )
+        matrix[i] = values
+        raw = series[st.id]
+        inside = (raw.times >= steps.start) & (
+            raw.times <= steps.start + np.timedelta64(steps.n * steps.dt, "m")
+        )
+        per_station.append(
+            {
+                "column": st.column,
+                "station": st.id,
+                "raw_interval_min": interval,
+                "raw_values": int(np.isfinite(raw.values[inside]).sum()),
+                "complete_steps": int(np.isfinite(values).sum()),
+                "filled": {},
+            }
+        )
+
+    for method in table.fill:
+        if method == "interpolate":
+            for i in range(len(stations)):
+                n = fill_interpolate(matrix[i], table.max_gap_steps)
+                if n:
+                    per_station[i]["filled"]["interpolate"] = n
+        elif method == "nearest":
+            try:
+                counts = fill_nearest(matrix, stations)
+            except StepError as exc:
+                raise ForcingError(f"{where}: {exc}") from None
+            for i, n in enumerate(counts):
+                if n:
+                    per_station[i]["filled"]["nearest"] = int(n)
+        elif method == "zero":
+            for i in range(len(stations)):
+                gaps = np.isnan(matrix[i])
+                if gaps.any():
+                    matrix[i, gaps] = 0.0
+                    per_station[i]["filled"]["zero"] = int(gaps.sum())
+
+    if np.isnan(matrix).any():
+        i, k = np.argwhere(np.isnan(matrix))[0]
+        n = int(np.isnan(matrix).sum())
+        first = steps.starts()[k]
+        fills = ", ".join(table.fill) or "none"
+        raise ForcingError(
+            f"{where}: {n} step value(s) still missing after filling ({fills}), "
+            f"first: station {stations[i].id}, step starting {first}. Add a fill method "
+            "(interpolate, nearest, zero) or complete the series."
+        )
+    for i, info in enumerate(per_station):
+        row = matrix[i]
+        if table.spec.how == "sum":
+            info["total"] = float(row.sum())
+            info["mean_per_year"] = float(row.sum() / (steps.n * steps.dt / 525960.0))
+        info["mean"] = float(row.mean())
+        info["min"] = float(row.min())
+        info["max"] = float(row.max())
+    report = {
+        "variable": table.variable,
+        "series": str(table.series),
+        "series_sha256": _sha256(table.series),
+        "stations_layer": str(table.stations) if table.stations else None,
+        "aggregation": table.spec.how,
+        "fill": table.fill,
+        "columns": per_station,
+        "unused_series": unused,
+    }
+    return matrix, [str(s.column) for s in stations], report
+
+
+def discharge_series(gauge: DischargeTable, steps: Steps):
+    where = f"[[forcing.discharge]] {gauge.name}"
+    series = _read(gauge)
+    if gauge.station is None:
+        if len(series) != 1:
+            raise ForcingError(f"{where}: {len(series)} series in {gauge.series}; set 'station'")
+        sid = next(iter(series))
+    else:
+        sid = gauge.station
+        if sid not in series:
+            raise ForcingError(f"{where}: no series {sid!r} in {gauge.series}")
+    values, counts, interval = _steps_of(series[sid], gauge, steps, "mean", where)
+    complete = np.isfinite(values)
+    info = {
+        "variable": "discharge",
+        "gauge": gauge.name,
+        "station": sid,
+        "series": str(gauge.series),
+        "series_sha256": _sha256(gauge.series),
+        "raw_interval_min": interval,
+        "complete_steps": int(complete.sum()),
+        "missing_steps": int((~complete).sum()),
+        "missing_value": MISSING_DISCHARGE,
+        "mean": float(values[complete].mean()) if complete.any() else None,
+    }
+    return values, info
+
+
+def check_thiessen(maps_dir: Path, table: StationTable, ncolumns: int) -> dict[str, Any]:
+    """Compare the table's columns with the stations of ``thiessen_<key>.asc``, if present."""
+    path = maps_dir / f"thiessen_{table.spec.station_key}.asc"
+    if not path.exists():
+        return {"grid": None}
+    data = read_ascii(path).as_float()
+    used = sorted({int(v) for v in np.unique(data[np.isfinite(data) & (data > 0)])})
+    beyond = [c for c in used if c > ncolumns]
+    if beyond:
+        raise ForcingError(
+            f"{path.name} uses station column(s) {beyond}, but {table.file} has {ncolumns}"
+        )
+    return {"grid": str(path), "columns_used": used}
+
+
+def _sha256(path: Path) -> str | None:
+    if path.is_dir():
+        h = hashlib.sha256()
+        for p in sorted(path.iterdir()):
+            if p.is_file():
+                h.update(p.name.encode())
+                h.update(p.read_bytes())
+        return h.hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()

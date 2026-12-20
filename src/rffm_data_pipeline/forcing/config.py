@@ -1,0 +1,221 @@
+"""The ``[forcing]`` section of a project's ``maps.toml``.
+
+::
+
+    [forcing]
+    dt_hours = 24                   # model time step
+    start = "2001-01-01"            # start of the first step
+    end = "2001-12-31"              # start of the last step (inclusive)
+    label = "start"                 # rows are dated by the start of their step, or "end"
+    output_dir = "forcing"
+
+    [forcing.precipitation]         # P.txt; also [forcing.pet] (PET.txt), [forcing.temperature]
+    series = "series/precip.csv"
+    layout = "long"                 # long | wide | files | wetspa
+    # stations = "stations/precip.geojson"   default: [inputs.stations] p / e / t
+    # timestamp = "auto"            raw values stamped at the "end" or "start" of their
+    #                               interval; auto: start for dates, else end
+    # interval_hours = 1            default: the most common spacing
+    # fill = ["nearest"]            interpolate | nearest | zero, applied in order
+
+    [[forcing.discharge]]           # observed discharge, one table per gauge
+    name = "outlet"                 # file Q.txt for the first gauge, Q_<name>.txt after
+    series = "series/discharge.csv"
+    layout = "wide"
+    station = "Q1"                  # the gauge's series id
+
+Paths are relative to the TOML file.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from ..maps.config import ConfigError
+
+
+@dataclass(frozen=True)
+class Variable:
+    file: str
+    station_key: str  # [inputs.stations] key and thiessen_<key>.asc
+    how: str
+    fill: tuple[str, ...]
+    decimals: int
+
+
+VARIABLES = {
+    "precipitation": Variable("P.txt", "p", "sum", ("nearest",), 3),
+    "pet": Variable("PET.txt", "e", "sum", ("interpolate", "nearest"), 3),
+    "temperature": Variable("T.txt", "t", "mean", ("interpolate", "nearest"), 2),
+}
+FILLS = ("interpolate", "nearest", "zero")
+LAYOUTS = ("long", "wide", "files", "wetspa")
+
+
+@dataclass
+class SeriesOptions:
+    """Where a variable's raw series are and how to read them."""
+
+    series: Path
+    layout: str = "long"
+    # Raw value stamped at the "end" or the "start" of its interval; "auto": "start" for
+    # daily (or longer) values at midnight, i.e. dates that name their day, else "end".
+    timestamp: str = "auto"
+    interval_hours: float | None = None
+    scale: float = 1.0  # unit conversion, e.g. 0.1 for tenths of mm
+    missing_values: list[float] = field(default_factory=list)
+    time_column: str | None = None
+    time_format: str | None = None
+    station_column: str = "station"  # layout "long"
+    value_column: str = "value"  # layout "long"
+    min_coverage: float = 1.0  # share of raw values a "mean" step needs
+
+    def reader_options(self) -> dict[str, Any]:
+        opts: dict[str, Any] = {"missing_values": self.missing_values, "scale": self.scale}
+        if self.layout != "wetspa":
+            opts.update(time_column=self.time_column, time_format=self.time_format)
+        if self.layout == "long":
+            opts.update(station_column=self.station_column, value_column=self.value_column)
+        return opts
+
+
+@dataclass
+class StationTable(SeriesOptions):
+    """One station table (P, PET or T): a column per station of the station layer."""
+
+    variable: str = "precipitation"
+    stations: Path | None = None
+    id_field: str = "ID"
+    column_field: str = "NR1"
+    fill: list[str] = field(default_factory=list)
+    max_gap_steps: int = 3  # longest gap "interpolate" fills
+    decimals: int = 3
+    file: str = ""
+
+    @property
+    def spec(self) -> Variable:
+        return VARIABLES[self.variable]
+
+
+@dataclass
+class DischargeTable(SeriesOptions):
+    """Observed discharge of one gauge (m³/s, step mean; -999 where missing)."""
+
+    name: str = "outlet"
+    station: str | None = None
+    file: str = ""
+    decimals: int = 3
+
+
+@dataclass
+class ForcingConfig:
+    root: Path
+    dt_hours: int
+    start: str
+    end: str
+    label: str
+    output_dir: Path
+    tables: list[StationTable]
+    discharge: list[DischargeTable]
+    maps_dir: Path | None  # for checking the Thiessen grids
+
+    @classmethod
+    def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ForcingConfig:
+        path = Path(path)
+        if path.is_dir():
+            path = path / "maps.toml"
+        try:
+            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ConfigError(f"no configuration file {path}") from None
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigError(f"{path}: {exc}") from None
+        return cls.from_dict(raw, path.parent, output_dir)
+
+    @classmethod
+    def from_dict(
+        cls, raw: dict[str, Any], root: Path, output_dir: str | Path | None = None
+    ) -> ForcingConfig:
+        root = Path(root).resolve()
+        if "forcing" not in raw:
+            raise ConfigError("no [forcing] section")
+        f = dict(raw["forcing"])
+
+        def rel(value: Any) -> Path:
+            p = Path(str(value)).expanduser()
+            return p if p.is_absolute() else root / p
+
+        for key in ("dt_hours", "start", "end"):
+            if key not in f:
+                raise ConfigError(f"[forcing] needs '{key}'")
+        dt = f.pop("dt_hours")
+        if not isinstance(dt, int) or dt < 1:
+            raise ConfigError("forcing.dt_hours must be a whole number of hours >= 1")
+        label = f.pop("label", "start")
+        if label not in ("start", "end"):
+            raise ConfigError("forcing.label must be 'start' or 'end'")
+        out = rel(output_dir or f.pop("output_dir", "forcing"))
+        f.pop("output_dir", None)
+        start, end = str(f.pop("start")), str(f.pop("end"))
+        layers = {
+            str(k).lower(): rel(v) for k, v in raw.get("inputs", {}).get("stations", {}).items()
+        }
+        tables = []
+        for variable, spec in VARIABLES.items():
+            if variable in f:
+                section = dict(f.pop(variable))
+                table = _build(StationTable, section, f"forcing.{variable}", rel)
+                table.variable = variable
+                if table.stations is None:
+                    table.stations = layers.get(spec.station_key)
+                table.fill = list(section.get("fill", spec.fill))
+                table.decimals = int(section.get("decimals", spec.decimals))
+                table.file = section.get("file", spec.file)
+                for method in table.fill:
+                    if method not in FILLS:
+                        raise ConfigError(f"forcing.{variable}.fill: unknown {method!r}")
+                tables.append(table)
+        discharge = []
+        for i, section in enumerate(f.pop("discharge", [])):
+            table = _build(DischargeTable, dict(section), "forcing.discharge", rel)
+            if not table.file:
+                table.file = "Q.txt" if i == 0 else f"Q_{table.name}.txt"
+            discharge.append(table)
+        if f:
+            raise ConfigError(f"[forcing] unknown keys: {', '.join(sorted(f))}")
+        if not tables and not discharge:
+            raise ConfigError("[forcing] defines no table")
+        names = [t.file for t in tables] + [d.file for d in discharge]
+        if len(set(names)) != len(names):
+            raise ConfigError(f"[forcing] writes the same file twice: {names}")
+        project = raw.get("project", {})
+        maps_dir = rel(project.get("output_dir", "maps")) if "project" in raw else None
+        return cls(root, dt, start, end, label, out, tables, discharge, maps_dir)
+
+
+def _build(cls, section: dict[str, Any], where: str, rel):
+    if "series" not in section:
+        raise ConfigError(f"[{where}] needs 'series'")
+    known = {f.name for f in fields(cls)} - {"variable", "fill", "file", "decimals"}
+    extra = set(section) - known - {"fill", "file", "decimals"}
+    if extra:
+        raise ConfigError(f"[{where}] unknown keys: {', '.join(sorted(extra))}")
+    kwargs = {k: v for k, v in section.items() if k in known}
+    kwargs["series"] = rel(kwargs["series"])
+    if kwargs.get("stations"):
+        kwargs["stations"] = rel(kwargs["stations"])
+    if cls is DischargeTable:
+        kwargs.update({k: section[k] for k in ("file", "decimals") if k in section})
+        if "station" in kwargs:
+            kwargs["station"] = str(kwargs["station"])
+    obj = cls(**kwargs)
+    if obj.layout not in LAYOUTS:
+        raise ConfigError(f"[{where}] layout must be one of {', '.join(LAYOUTS)}")
+    if obj.timestamp not in ("auto", "start", "end"):
+        raise ConfigError(f"[{where}] timestamp must be 'auto', 'start' or 'end'")
+    if not 0 < obj.min_coverage <= 1:
+        raise ConfigError(f"[{where}] min_coverage must be in (0, 1]")
+    return obj

@@ -22,3 +22,31 @@ min_slope = 0.01
 [wetspa]
 radius_frequency = "T2"
 initial_moisture = { min_saturation = 0.2 }
+
+# Forcing tables: rffm-maps forcing examples/synthetic
+[forcing]
+dt_hours = 24
+start = "2001-01-01"
+end = "2001-01-31"
+
+[forcing.precipitation]          # hourly totals, one row per value; a gap at station 1002
+series = "series/precip_hourly.csv"
+layout = "long"
+missing_values = [-9999]
+
+[forcing.pet]                    # daily, one column per station; a missing day at 1002
+series = "series/pet_daily.csv"
+layout = "wide"
+
+[forcing.temperature]            # 3-hourly means, one file per station, stamped at the start
+series = "series/temperature"
+layout = "files"
+stations = "stations/pet.geojson"
+timestamp = "start"
+min_coverage = 0.75
+
+[[forcing.discharge]]            # hourly, at the outlet; two days missing
+name = "outlet"
+series = "series/discharge_hourly.csv"
+layout = "wide"
+station = "Q_outlet"

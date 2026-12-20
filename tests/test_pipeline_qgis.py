@@ -90,3 +90,16 @@ def test_matches_golden_summary(run):
                 name,
                 key,
             )
+
+
+def test_forcing_matches_the_thiessen_grids(run, tmp_path):
+    """The forcing tables have a column for every station the Thiessen grids use."""
+    from rffm_data_pipeline.forcing import ForcingConfig, build_forcing
+
+    _, out = run
+    cfg = ForcingConfig.load(EXAMPLE)
+    cfg.maps_dir = out
+    report = build_forcing(cfg, tmp_path).report["tables"]
+    assert report["P.txt"]["thiessen"]["columns_used"] == [1, 2, 3]
+    assert report["PET.txt"]["thiessen"]["columns_used"] == [1, 2]
+    assert report["T.txt"]["thiessen"] == {"grid": None}  # no thiessen_t in this project
