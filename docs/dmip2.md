@@ -1,5 +1,11 @@
 # DMIP2 Oklahoma import
 
+The DMIP2 precipitation archives, DEMs and boundaries are no longer online, and the
+thesis copy could not be found (December 2026). The same basins and periods are
+therefore built from public sources, all hourly (see [Public data](#public-data-for-the-dmip2-basins)):
+AORC precipitation and temperature, USGS discharge, NLDI basin boundaries and the
+3DEP DEM. The readers for the original DMIP2 files stay, for anyone who has them.
+
 `rffm-maps dmip2` reads the data of the second Distributed Model Intercomparison
 Project (NWS Office of Water Prediction) for the Oklahoma basins and writes them in the
 raw formats this pipeline already takes: series CSV and station layers for
@@ -31,10 +37,8 @@ some cloud networks, including the Claude build containers.
 | 30 arc-second STATSGO layers for the Oklahoma basins | `http://www.weather.gov/ohd_files/data/dmip/soil/abregtxt_*.asc` | **gone**, HTTP 404 |
 | Vegetation, SSURGO, evaporation | pages have no download links any more | — |
 
-No public mirror of the precipitation archives or the DEMs was found. They come from
-the DMIP2 data used in Ali's PhD thesis (VUB, 2012), kept outside git. For the
-verification period (2002-10 to 2006-09) the streamflow can come from the same source,
-or from USGS (instantaneous values online start around 2007, daily values earlier).
+No public mirror of the precipitation archives or the DEMs was found, and the thesis
+copy is lost, so these inputs come from the public sources below.
 
 ```bash
 rffm-maps dmip2 download dmip2-data/raw            # streamflow and soil; writes download.json
@@ -121,6 +125,60 @@ one unit = 4.7625 km at 60° N (about 4 km over Oklahoma), North Pole at HRAP
 
 with a `.prj` next to each grid, so GDAL and QGIS can reproject them onto the model
 grid. The model grid's own CRS comes with the DEM.
+
+## Public data for the DMIP2 basins
+
+| Input | Source | Command |
+|---|---|---|
+| Precipitation, air temperature | NOAA AORC v1.1, hourly 1 km, 1979–, Zarr on AWS (`noaa-nws-aorc-v1-1-1km`), averaged onto the HRAP cells | `rffm-maps dmip2 aorc` |
+| Discharge | USGS NWIS instantaneous values (from 1990-10 at the DMIP2 outlets), hourly means | `rffm-maps dmip2 usgs` |
+| Basin boundaries | USGS NLDI (`api.water.usgs.gov/nldi`) | `rffm-maps dmip2 boundary` |
+| DEM | USGS 3DEP 1 arc-second tiles on AWS (`prd-tnm`) | `rffm-maps dmip2 dem` |
+| Soil | DMIP2 STATSGO grids (above) | `rffm-maps dmip2 soil` |
+
+AWS (AORC, 3DEP) is reachable from anywhere, including the cloud build containers.
+NWIS and NLDI refuse some cloud networks; run those two from a normal connection, or
+download the responses and read them with `--rdb-dir`.
+
+```bash
+G="talo2 sloa4 eldo2 tifm7 bluo2 wtto2 savoy knso2 peach dutch caves elmsp sprin wsilo powel lanag connr"
+P="--start 1995-10-01T01:00 --end 2006-10-01T00:00"     # warm-up to end of verification
+rffm-maps dmip2 boundary $G -o dmip2-data/boundaries
+rffm-maps dmip2 usgs $G -o dmip2-data/series/q.csv $P --raw-dir dmip2-data/raw/usgs
+rffm-maps dmip2 aorc -o dmip2-data/forcing/talo2 --boundary dmip2-data/boundaries/talo2.geojson $P
+rffm-maps dmip2 dem -o dmip2-data/dem --boundary dmip2-data/boundaries/talo2.geojson
+```
+
+**AORC.** Each AORC cell (1/120°) whose centre lies in an HRAP cell counts towards
+that cell's mean, about 24 AORC cells per HRAP cell over Oklahoma. With `--boundary`
+only the HRAP cells that overlap the basin are written. The outputs have the same
+layout as the DMIP2 precipitation (`precip_hrap.csv`, `stations_hrap.geojson`), plus
+`temperature_hrap.csv` (°C) for temperature-based PET, and `aorc.json`. AORC `time`
+is the end of the hour, like the DMIP2 files. Reading needs zstd:
+`pip install 'rffm-data-pipeline[aorc]'` (or Python 3.14).
+
+**USGS.** The hourly value at `t` is the mean of the readings in `(t - 1 h, t]`,
+converted from ft³/s and from local time (`tz_cd`) to UTC; readings flagged `Ice`,
+`Eqp` and the like are dropped.
+
+**Boundaries.** The NLDI basins agree with the DMIP2 areas within 2 % (talo2
+2 460 km² vs 2 484, eldo2 808 vs 795, tifm7 2 222 vs 2 258, bluo2 1 239 vs 1 233,
+sloa4 1 472 vs 1 489, wtto2 1 636 vs 1 645). HRAP cells overlapping each basin: talo2
+194, eldo2 76, tifm7 172, bluo2 116.
+
+**Results (December 2026, 1995-10-01 to 2006-09-30, 96 432 hours).** AORC: no
+missing hours; mean precipitation talo2 1 149 mm/yr, eldo2 1 204, tifm7 1 072,
+bluo2 942; mean air temperature 13.6-16.4 °C. USGS: the six gauges that also have
+DMIP2 `.q01` files agree with them hour by hour over 1995-10 to 2002-09 (correlation
+0.999-1.000, mean flows within 0.2 %), which checks the time-zone and hour handling.
+Missing hours: outlets 0.7-6.5 %; several interior gauges start late (peach, caves,
+powel, lanag, connr: NWIS records begin 2000-2003), so they only serve the
+verification period.
+
+**Difference from the thesis.** AORC is a different precipitation analysis (gauge-
+and radar-based, made for calibrating the National Water Model) from the DMIP2 ABRFC
+multisensor grids, so simulations will not reproduce the thesis numbers exactly;
+basins, gauges and periods are the same.
 
 ## Python
 

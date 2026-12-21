@@ -14,7 +14,8 @@ dependencies = ["numpy>=1.26"]
 rffm-maps = "rffm_data_pipeline.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "ncompress>=1.0"]
+aorc = ["zstandard>=0.22"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "ncompress>=1.0", "zstandard>=0.22"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rffm_data_pipeline"]

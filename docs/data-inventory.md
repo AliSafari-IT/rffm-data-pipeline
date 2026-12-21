@@ -117,7 +117,7 @@ verification 2002-10-01 to 2006-09-30. All times in GMT, hourly.
 | Precipitation | Multisensor (NEXRAD + gauge) grids from the ABRFC, hourly `xmrg` files in quarterly tar archives | HRAP grid (~4 km), hourly | 1996-01 to 2006-09 | US Government work, public | **link dead**; thesis copy. Reader done (`rffm-maps dmip2 precip`); gridded forcing in the model is rffm-wetspa#7 |
 | PET | DMIP 1 monthly free-water-surface evaporation climatology, or NARR reanalysis | monthly / ~32 km | climatology / 1979– | Public | **listed** |
 | Energy forcing (T, radiation, wind) | DMIP2 energy forcing data (NARR-based) | ~hourly, gridded | 1996–2006 | Public | **listed**; only needed for snow or temperature-based PET |
-| Discharge | DMIP2 hourly USGS streamflow, text files (m³/s) | hourly, instantaneous | 1995-10 to 2006-09 | Public | **downloads** (6 gauges, 1995-10 to 2002-09), `rffm-maps dmip2 streamflow`. USGS instantaneous values online generally start in 2007, so the DMIP2 files (or the thesis copy) are the source for the verification period too |
+| Discharge | DMIP2 hourly USGS streamflow, text files (m³/s) | hourly, instantaneous | 1995-10 to 2006-09 | Public | **downloads** (6 gauges, 1995-10 to 2002-09), `rffm-maps dmip2 streamflow`. USGS instantaneous values for the DMIP2 outlets start on 1990-10-01 (`rffm-maps dmip2 usgs`), covering the whole DMIP2 period |
 | DEM | DMIP2 DEM, plus flow directions and filled DEMs | 30 m (USGS NED) | static | Public | **link dead** (HTTP 404); thesis copy |
 | Basin boundaries | DMIP2 basin boundary files | vector | static | Public | **link dead** (HTTP 404); used to check our delineation |
 | Soils | SSURGO and STATSGO (the soil moisture experiment uses STATSGO) | 1:24,000 / 1:250,000 | static | Public (USDA NRCS) | STATSGO on the HRAP grid **downloads**, `rffm-maps dmip2 soil` (codes 1-12 = WetSpa classes); the 1 km layers' links are dead |
@@ -153,7 +153,7 @@ licences:
 | 2 | CRS of the grids not recorded | project1 | #9 alignment | Find it from the project's origin and store it as a `.prj` with the basin data |
 | 3 | No interior discharge gauges | project1 | rffm-wetspa#11 nested validation | Use DMIP2 for nested validation |
 | 4 | No air temperature | project1 | Own PET, snow | Not needed now; add a station or reanalysis series if PET is recomputed |
-| 5 | DMIP2 precipitation, DEM and boundary links dead (streamflow and STATSGO still work, [dmip2.md](dmip2.md)) | DMIP2 | rffm-wetspa#10 | Import the thesis copies with `rffm-maps dmip2` |
+| 5 | DMIP2 precipitation, DEM and boundary links dead, thesis copy not found | DMIP2 | rffm-wetspa#10 | Replaced by public data: AORC, USGS NWIS, NLDI, 3DEP ([dmip2.md](dmip2.md#public-data-for-the-dmip2-basins)) |
 | 6 | ~~No `xmrg` (HRAP) reader~~ done in #7: HRAP cells become stations, Thiessen = HRAP cells ([dmip2.md](dmip2.md#precipitation)) | DMIP2 | rffm-wetspa#7, #10 | Gridded forcing in the model stays rffm-wetspa#7 |
 | 7 | No soil and vegetation class mappings to the WetSpa tables | DMIP2 | rffm-wetspa#18 parameterization | Mapping tables as part of #18 |
 | 8 | No ingestion of NetCDF or GeoJSON | all | #2 | Needed once gridded or reanalysis data are used |
