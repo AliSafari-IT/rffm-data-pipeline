@@ -100,7 +100,11 @@ def hourly(
     times: np.ndarray, values: np.ndarray, start: datetime, end: datetime
 ) -> tuple[np.ndarray, np.ndarray]:
     """Mean of the readings in each hour ``(t - 1 h, t]`` for ``t`` in ``start..end``."""
-    grid = np.arange(np.datetime64(start, "h"), np.datetime64(end, "h") + 1, np.timedelta64(1, "h"))
+    grid = np.arange(
+        np.datetime64(start, "h"),
+        np.datetime64(end, "h") + np.timedelta64(1, "h"),
+        np.timedelta64(1, "h"),
+    )
     out = np.full(grid.size, np.nan)
     if times.size:
         # hour index of each reading: ceil to the next full hour
@@ -130,6 +134,22 @@ def http_get(url: str, retries: int = 3, timeout: float = 120.0) -> str:
                 raise UsgsError(f"{url}: {exc}") from None
         time.sleep(2**attempt)
     return ""
+
+
+def from_rdb_files(name: str, folder: str | Path, start: datetime, end: datetime) -> Q01:
+    """Hourly discharge of a gauge from saved NWIS responses ``folder/<site>*.rdb``."""
+    site = GAUGES.get(name.lower(), name)
+    files = sorted(Path(folder).glob(f"{site}*.rdb"))
+    if not files:
+        raise FileNotFoundError(f"{folder}: no {site}*.rdb files for {name}")
+    parts = [parse_rdb(f.read_text(errors="replace")) for f in files]
+    t = np.concatenate([p[0] for p in parts])
+    v = np.concatenate([p[1] for p in parts])
+    t, keep = np.unique(t, return_index=True)
+    grid, q = hourly(t, v[keep], start, end)
+    label = name.lower() if name.lower() in GAUGES else site
+    files_text = ", ".join(f.name for f in files)
+    return Q01(label, grid, q, "CMS", [f"USGS {site} instantaneous values ({files_text})"])
 
 
 def fetch_gauge(

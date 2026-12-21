@@ -237,11 +237,14 @@ def _dmip2_aorc(args: argparse.Namespace) -> int:
 
 def _dmip2_usgs(args: argparse.Namespace) -> int:
     from .dmip2.streamflow import write_wide_csv
-    from .dmip2.usgs import fetch_gauge
+    from .dmip2.usgs import fetch_gauge, from_rdb_files
 
     start, end = _parse_time(args.start), _parse_time(args.end)
-    raw = Path(args.raw_dir) if args.raw_dir else None
-    series = [fetch_gauge(g, start, end, raw_dir=raw) for g in args.gauges]
+    if args.rdb_dir:
+        series = [from_rdb_files(g, args.rdb_dir, start, end) for g in args.gauges]
+    else:
+        raw = Path(args.raw_dir) if args.raw_dir else None
+        series = [fetch_gauge(g, start, end, raw_dir=raw) for g in args.gauges]
     path = write_wide_csv(args.output, series)
     for s in series:
         missing = int(sum(v != v for v in s.values))
@@ -333,6 +336,7 @@ def _dmip2_parser(sub) -> None:
     s.add_argument("--start", required=True, help="first end-of-hour time (UTC), ISO")
     s.add_argument("--end", required=True, help="last end-of-hour time (UTC), ISO")
     s.add_argument("--raw-dir", help="keep the NWIS responses here")
+    s.add_argument("--rdb-dir", help="read saved NWIS responses (<site>*.rdb) instead")
     s.set_defaults(func=_dmip2_usgs)
 
     s = dsub.add_parser("boundary", help="basin boundaries of gauges from the USGS NLDI")
