@@ -30,6 +30,14 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
   rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
 ```
 
+`rffm-maps status PROJECT` says whether a project is ready for a model run: the
+`[project]` manifest (`name`, `crs` as an EPSG code, `dt_hours`), every input grid present
+and on the elevation grid, each forcing table present, QC passed and gaps left, the
+water balance per gauge, and whether the forcing window lies inside the common period of
+all series. It prints a table, writes `status.json` (the contract for status badges in the
+API and UI) and exits with 1 when the project is not ready. See
+[Readiness check](docs/map-preparation.md#readiness-check).
+
 `rffm-maps check-grids PROJECT` checks the input grids first: header, extent, cell size,
 NODATA and CRS of each against the elevation grid, NODATA holes in the catchment, and an
 optional user flow direction and subbasin layer against the derived ones. No GIS is needed

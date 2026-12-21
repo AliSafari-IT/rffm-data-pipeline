@@ -48,11 +48,55 @@ result.maps["t0_h"]  # Path of t0_h.asc
 The station tables (P, PET, T, Q) come from the [forcing stage](forcing.md):
 `rffm-maps forcing PROJECT`.
 
-CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps check-grids PROJECT` (see
+CLI: `rffm-maps status PROJECT` (see [Readiness check](#readiness-check)),
+`rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps check-grids PROJECT` (see
 [Grid check](#grid-check)), `rffm-maps compare NEW REFERENCE`,
 `rffm-maps tables FOLDER` (copy the default WetSpa tables for editing),
 `rffm-maps synthetic FOLDER`, `rffm-maps qgis-plugin` (see
 [In QGIS](#in-qgis-processing-provider-and-model)).
+
+## Readiness check
+
+`rffm-maps status PROJECT [-o FILE]` runs every check of a project at once, writes no map
+or table, and answers whether a model run can start. The project manifest is the
+`[project]` block of `maps.toml`:
+
+```toml
+[project]
+name = "synthetic"
+description = "Synthetic 60 x 80 basin, January 2001"   # optional
+crs = "EPSG:32631"   # required: EPSG code of the model grid (a bare 32631 works too)
+dt_hours = 24        # model time step; [forcing] dt_hours defaults to it and must match it
+```
+
+It reports:
+
+- **project**: the manifest; no `crs`, or a `crs` that is not an EPSG code, is an error.
+- **grids**: elevation, land use, soil (and a user flow direction or subbasin raster):
+  present, aligned with the elevation grid, NODATA holes in the catchment (the
+  [grid check](#grid-check) below); and each station layer present.
+- **forcing**: per table (P, PET, T) the series present, QC passed (no QC warning or
+  suspect value), step values missing and filled, and gaps left; per gauge (Q) missing
+  steps and the water balance (P, Q, Q/P over the period, see [forcing](forcing.md)).
+- **period**: the common period of all raw series (the time each covers, by its interval
+  and timestamp) and whether the forcing window, `[forcing] start` to the end of the step
+  that starts at `end`, lies inside it.
+
+Each finding is an **error** (the run cannot start: a missing file, a table that cannot be
+built, no `crs`, a grid off the elevation grid with `strict = true`) or a **warning** (it
+runs, but check: a grid `prepare` will resample, NODATA holes, QC warnings, a window
+outside the common period, whose steps are then filled). `status` is `ready`, `warnings`
+or `not_ready`; the command exits with 1 for `not_ready`.
+
+`status.json` (default beside `maps.toml`; `-o -` writes none) is the contract for the
+status badges of the API and UI. Top-level keys: `schema` (1; changes only when a key is
+removed or changes meaning), `status`, `ready`, `project`, `grids` (`layers[]` with
+`name`, `path`, `present`, `aligned`, `differences`, `nodata_holes`), `stations[]`,
+`forcing` (`window`, `tables[]` with `file`, `present`, `qc_passed`, `missing_steps`,
+`filled`, `gaps_left`, `period`, `water_balance`), `period` (`common`, `window_inside`,
+`starts_latest`, `ends_earliest`) and `problems[]` (`level`, `section`, `message`).
+
+`forcing.json` records the same raw period per station (`raw_period`).
 
 ## Grid check
 

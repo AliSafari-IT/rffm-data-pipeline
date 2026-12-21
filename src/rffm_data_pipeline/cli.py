@@ -1,5 +1,5 @@
-"""Command line: ``rffm-maps prepare | check-grids | forcing | compare | synthetic | tables``,
-``rffm-maps qgis-plugin``, and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma import."""
+"""Command line: ``rffm-maps status | prepare | check-grids | forcing | compare``,
+``synthetic | tables | qgis-plugin``, and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma import."""
 
 from __future__ import annotations
 
@@ -37,6 +37,19 @@ def _check_grids(args: argparse.Namespace) -> int:
         print("rffm-maps: strict: input grids are not on the elevation grid", file=sys.stderr)
         return 1
     return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    from .status import project_status, text_report, write_status
+
+    status = project_status(args.project)
+    print(text_report(status), end="")
+    if args.output != "-":
+        project = Path(args.project)
+        default = (project if project.is_dir() else project.parent) / "status.json"
+        path = write_status(status, args.output or default)
+        print(f"written: {path}")
+    return 0 if status["ready"] else 1
 
 
 def _forcing(args: argparse.Namespace) -> int:
@@ -384,6 +397,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser(
+        "status", help="is the project ready? grids, forcing, QC, period (status.json)"
+    )
+    s.add_argument("project", help="project folder with maps.toml, or the TOML file")
+    s.add_argument(
+        "-o", "--output", help="status JSON file (default: PROJECT/status.json; '-': none)"
+    )
+    s.set_defaults(func=_status)
 
     s = sub.add_parser("prepare", help="derive all maps of a project")
     s.add_argument("project", help="project folder with maps.toml, or the TOML file")
