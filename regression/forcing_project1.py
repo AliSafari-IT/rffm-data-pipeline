@@ -9,7 +9,10 @@ tables from them and checks the result against the originals:
 3. the columns against the Thiessen grids in ``ArcView/Ascii``.
 
 It also lists what the forcing QC finds in the tables (invalid values are kept here, so
-that the rebuilt tables can still be compared with the originals).
+that the rebuilt tables can still be compared with the originals), and the water balance
+of each period: P, PET and Q in mm per year over the catchment of the first of
+``ArcView/Ascii/{mask,watershed,basin}.asc`` found, P and PET weighted by the Thiessen
+cells.
 
     python regression/forcing_project1.py PROJECT1_DIR OUTPUT_DIR
 
@@ -34,6 +37,11 @@ TABLES = [
     ("pet", "PET.txt", "pet.shp", "1999-01-01", "2009-12-31"),
     ("precipitation", "P_2.txt", "Precip.shp", "2010-01-01", "2014-12-31"),
     ("pet", "PET_2.txt", "pet.shp", "2010-01-01", "2014-12-31"),
+]
+CATCHMENT = ("mask", "watershed", "basin")  # first grid found in ArcView/Ascii
+PERIODS = [
+    ("P.txt", "PET.txt", "Q.txt", "1999-01-01", "2009-12-31"),
+    ("P_2.txt", "PET_2.txt", "Q_2.txt", "2010-01-01", "2014-12-31"),
 ]
 GAUGES = [("Q.txt", "1999-01-01", "2009-12-31"), ("Q_2.txt", "2010-01-01", "2014-12-31")]
 
@@ -90,6 +98,44 @@ def qc_rows(name: str, table: dict) -> list[str]:
             f"| {gaps['missing_steps']} | {gaps['longest_gap']} | {warnings} |"
         )
     return rows
+
+
+def balance_lines(project: Path, out: Path) -> list[str]:
+    """The water balance of each period, built from the WetSpa tables together."""
+    model, ascii_dir = project / "Model" / "Input", project / "ArcView" / "Ascii"
+    layers = project / "ArcView" / "stations"
+    grid = next(
+        (ascii_dir / f"{n}.asc" for n in CATCHMENT if (ascii_dir / f"{n}.asc").exists()), None
+    )
+    lines = ["", "### Water balance of the project1 tables", ""]
+    if grid is None:
+        names = ", ".join(f"{n}.asc" for n in CATCHMENT)
+        return lines + [f"No catchment grid ({names}) in {ascii_dir.name}: not computed."]
+    for p_name, pet_name, q_name, start, end in PERIODS:
+        stations = {"stations": None, "id_field": "id", "column_field": "nr1", "fill": [],
+                    "layout": "wetspa", "qc": {"invalid": "keep"}}  # fmt: skip
+        raw = {
+            "project": {"output_dir": str(ascii_dir)},
+            "forcing": {
+                "dt_hours": 24, "start": start, "end": end,
+                "precipitation": {**stations, "series": str(model / p_name),
+                                  "stations": str(layers / "Precip.shp")},
+                "pet": {**stations, "series": str(model / pet_name),
+                        "stations": str(layers / "pet.shp")},
+                "discharge": [{"name": "outlet", "series": str(model / q_name),
+                               "layout": "wetspa", "file": q_name,
+                               "catchment": str(grid)}],
+            },
+        }  # fmt: skip
+        try:
+            build_forcing(ForcingConfig.from_dict(raw, out), out / "balance" / q_name)
+        except (ForcingError, SeriesError) as exc:
+            lines += [f"{q_name}: not computed: {exc}", ""]
+            continue
+        text = (out / "balance" / q_name / "qc-report.md").read_text()
+        lines += [f"#### {p_name}, {pet_name}, {q_name}", ""]
+        lines += [*text[text.index("## Water balance") :].splitlines()[2:], ""]
+    return lines
 
 
 def main(project: Path, out: Path) -> int:
@@ -174,7 +220,7 @@ def main(project: Path, out: Path) -> int:
             f"{c['mean_ref']:.4g} | |"
         )
         qc_lines += qc_rows(name, result.report["tables"][name])
-    report = "\n".join(lines + qc_lines) + "\n"
+    report = "\n".join(lines + qc_lines + balance_lines(project, out)) + "\n"
     (out / "forcing_report.md").write_text(report)
     print(report)
     return 0

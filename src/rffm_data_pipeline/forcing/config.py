@@ -12,6 +12,9 @@
     [forcing.qc]
     report = "qc-report.md"         # false: no Markdown report (forcing.json keeps the QC)
     enabled = true                  # false: no QC unless a table turns it on
+    balance = true                  # water balance per gauge (forcing/balance.py)
+    runoff_ratio = [0.05, 0.9]      # plausible yearly Q/P
+    balance_min_coverage = 0.8      # share of steps with Q a checked year needs
 
     [forcing.precipitation]         # P.txt; also [forcing.pet] (PET.txt), [forcing.temperature]
     series = "series/precip.csv"
@@ -34,6 +37,9 @@
     series = "series/discharge.csv"
     layout = "wide"
     station = "Q1"                  # the gauge's series id
+    # catchment = "maps/mask.asc"   its catchment grid (default for the first gauge)
+    # catchment_ids = [3, 4]        cells with these values (e.g. of watershed.asc)
+    # area_km2 = 128.0              or the area alone (wins over the grid's)
 
 Paths are relative to the TOML file.
 """
@@ -133,6 +139,9 @@ class DischargeTable(SeriesOptions):
     station: str | None = None
     file: str = ""
     decimals: int = 3
+    area_km2: float | None = None  # catchment area for the water balance
+    catchment: Path | None = None  # catchment grid: valid non-zero cells, or catchment_ids
+    catchment_ids: list[int] | None = None
 
 
 @dataclass
@@ -147,6 +156,9 @@ class ForcingConfig:
     discharge: list[DischargeTable]
     maps_dir: Path | None  # for checking the Thiessen grids
     qc_report: str | None = "qc-report.md"
+    balance: bool = True
+    runoff_ratio: tuple[float, float] = (0.05, 0.9)
+    balance_min_coverage: float = 0.8
 
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ForcingConfig:
@@ -192,6 +204,24 @@ class ForcingConfig:
         qc_section = dict(f.pop("qc", {}))
         qc_report = qc_section.pop("report", "qc-report.md")
         qc_enabled = qc_section.pop("enabled", True)
+        balance = qc_section.pop("balance", True)
+        ratio = qc_section.pop("runoff_ratio", [0.05, 0.9])
+        min_cov = qc_section.pop("balance_min_coverage", 0.8)
+        if not isinstance(balance, bool):
+            raise ConfigError("forcing.qc.balance must be true or false")
+        if (
+            not isinstance(ratio, list | tuple)
+            or len(ratio) != 2
+            or not all(isinstance(v, int | float) and not isinstance(v, bool) for v in ratio)
+            or not 0 <= ratio[0] < ratio[1]
+        ):
+            raise ConfigError("forcing.qc.runoff_ratio must be [low, high] with 0 <= low < high")
+        if (
+            isinstance(min_cov, bool)
+            or not isinstance(min_cov, int | float)
+            or not 0 < min_cov <= 1
+        ):
+            raise ConfigError("forcing.qc.balance_min_coverage must be in (0, 1]")
         if qc_section:
             raise ConfigError(f"[forcing.qc] unknown keys: {', '.join(sorted(qc_section))}")
         if qc_report is False:
@@ -251,7 +281,21 @@ class ForcingConfig:
                         f"[forcing.{t.variable}.idw] needs 'grid' (no [project] for maps/mask.asc)"
                     )
                 t.idw_options.grid = maps_dir / "mask.asc"
-        return cls(root, dt, start, end, label, out, tables, discharge, maps_dir, qc_report)
+        return cls(
+            root,
+            dt,
+            start,
+            end,
+            label,
+            out,
+            tables,
+            discharge,
+            maps_dir,
+            qc_report,
+            balance,
+            (float(ratio[0]), float(ratio[1])),
+            float(min_cov),
+        )
 
 
 def _idw_options(table: StationTable, where: str, rel):
@@ -317,6 +361,20 @@ def _build(cls, section: dict[str, Any], where: str, rel):
         kwargs.update({k: section[k] for k in ("file", "decimals") if k in section})
         if "station" in kwargs:
             kwargs["station"] = str(kwargs["station"])
+        if kwargs.get("catchment"):
+            kwargs["catchment"] = rel(kwargs["catchment"])
+        area = kwargs.get("area_km2")
+        if area is not None and (
+            isinstance(area, bool) or not isinstance(area, int | float) or area <= 0
+        ):
+            raise ConfigError(f"[{where}] area_km2 must be an area > 0 in km²")
+        ids = kwargs.get("catchment_ids")
+        if ids is not None:
+            whole = all(isinstance(i, int) and not isinstance(i, bool) for i in ids or [None])
+            if not isinstance(ids, list) or not ids or not whole:
+                raise ConfigError(f"[{where}] catchment_ids must be a list of whole numbers")
+            if not kwargs.get("catchment"):
+                raise ConfigError(f"[{where}] catchment_ids needs 'catchment' (a grid)")
     obj = cls(**kwargs)
     if obj.layout not in LAYOUTS:
         raise ConfigError(f"[{where}] layout must be one of {', '.join(LAYOUTS)}")

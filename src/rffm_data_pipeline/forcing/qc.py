@@ -327,5 +327,8 @@ def write_report(report: dict[str, Any], path: Path) -> Path:
         warnings = table.get("qc_warnings", [])
         if warnings:
             lines += ["Warnings:", "", *[f"- {w}" for w in warnings], ""]
+    from .balance import markdown
+
+    lines += markdown(report.get("water_balance", {}))
     path.write_text("\n".join(lines))
     return path
