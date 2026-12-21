@@ -116,6 +116,9 @@ class StationTable(SeriesOptions):
     latitude: float | None = None  # degrees, for every station
     latitude_field: str | None = None  # or per station, from the station layer
     factor: float = 1.0  # multiplies the computed PET
+    # IDW grids of the table beside it ([forcing.<variable>.idw], see forcing/idw.py).
+    idw: dict[str, Any] | None = None
+    idw_options: Any = None  # the resolved IdwOptions
 
     @property
     def spec(self) -> Variable:
@@ -221,6 +224,8 @@ class ForcingConfig:
                 # Computed PET is checked as the temperatures it is computed from.
                 checked = "temperature" if table.method else variable
                 resolve_qc(table, checked, f"forcing.{variable}")
+                if table.idw is not None:
+                    table.idw_options = _idw_options(table, f"forcing.{variable}.idw", rel)
                 tables.append(table)
         discharge = []
         for i, section in enumerate(f.pop("discharge", [])):
@@ -234,11 +239,53 @@ class ForcingConfig:
         if not tables and not discharge:
             raise ConfigError("[forcing] defines no table")
         names = [t.file for t in tables] + [d.file for d in discharge]
+        names += [t.idw_options.file for t in tables if t.idw_options is not None]
         if len(set(names)) != len(names):
             raise ConfigError(f"[forcing] writes the same file twice: {names}")
         project = raw.get("project", {})
         maps_dir = rel(project.get("output_dir", "maps")) if "project" in raw else None
+        for t in tables:
+            if t.idw_options is not None and t.idw_options.grid is None:
+                if maps_dir is None:
+                    raise ConfigError(
+                        f"[forcing.{t.variable}.idw] needs 'grid' (no [project] for maps/mask.asc)"
+                    )
+                t.idw_options.grid = maps_dir / "mask.asc"
         return cls(root, dt, start, end, label, out, tables, discharge, maps_dir, qc_report)
+
+
+def _idw_options(table: StationTable, where: str, rel):
+    from .idw import IdwOptions
+
+    raw = table.idw
+    if not isinstance(raw, dict):
+        raise ConfigError(f"[{where}] must be a table, e.g. idw = {{ power = 2 }}")
+    raw = dict(raw)
+    extra = set(raw) - {"power", "radius", "max_stations", "grid", "file"}
+    if extra:
+        raise ConfigError(f"[{where}] unknown keys: {', '.join(sorted(extra))}")
+    opts = IdwOptions()
+    power = raw.get("power", opts.power)
+    if isinstance(power, bool) or not isinstance(power, int | float) or power <= 0:
+        raise ConfigError(f"[{where}] power must be a number > 0")
+    opts.power = float(power)
+    if "radius" in raw:
+        radius = raw["radius"]
+        if isinstance(radius, bool) or not isinstance(radius, int | float) or radius <= 0:
+            raise ConfigError(f"[{where}] radius must be a distance > 0 in map units")
+        opts.radius = float(radius)
+    if "max_stations" in raw:
+        n = raw["max_stations"]
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ConfigError(f"[{where}] max_stations must be a whole number >= 1")
+        opts.max_stations = n
+    if "grid" in raw:
+        opts.grid = rel(raw["grid"])
+    stem = Path(table.file).stem
+    opts.file = str(raw.get("file", f"{stem}_idw.bsq"))
+    if Path(opts.file).suffix.lower() == ".hdr" or not Path(opts.file).suffix:
+        raise ConfigError(f"[{where}] file needs a data extension such as .bsq, not .hdr")
+    return opts
 
 
 def _build(cls, section: dict[str, Any], where: str, rel):
@@ -247,7 +294,14 @@ def _build(cls, section: dict[str, Any], where: str, rel):
     )
     if "series" not in section and not computed_from_extremes:
         raise ConfigError(f"[{where}] needs 'series'")
-    known = {f.name for f in fields(cls)} - {"variable", "fill", "file", "decimals", "qc_options"}
+    known = {f.name for f in fields(cls)} - {
+        "variable",
+        "fill",
+        "file",
+        "decimals",
+        "qc_options",
+        "idw_options",
+    }
     extra = set(section) - known - {"fill", "file", "decimals"}
     if extra:
         raise ConfigError(f"[{where}] unknown keys: {', '.join(sorted(extra))}")
