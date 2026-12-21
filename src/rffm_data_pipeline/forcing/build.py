@@ -13,7 +13,7 @@ import numpy as np
 
 from .. import __version__
 from ..maps.grid import read_ascii
-from . import pet, qc
+from . import idw, pet, qc
 from .config import DischargeTable, ForcingConfig, StationTable
 from .series import Series, SeriesError, read_series
 from .stations import Station, StationError, read_stations
@@ -68,11 +68,17 @@ def build_forcing(
         "tables": {},
     }
     for table in cfg.tables:
-        matrix, names, info = station_matrix(table, steps)
+        matrix, names, info, stations = station_matrix(table, steps, with_stations=True)
         if cfg.maps_dir is not None:
             info["thiessen"] = check_thiessen(cfg.maps_dir, table, len(names))
         path = write_station_table(out / table.file, labels, matrix, names, table.decimals)
         written[table.file] = path
+        if table.idw_options is not None:
+            thiessen = info.get("thiessen", {}).get("grid")
+            gpath, info["idw"] = idw_grids(
+                table, stations, matrix, out, steps, Path(thiessen) if thiessen else None
+            )
+            written[table.idw_options.file] = gpath
         report["tables"][table.file] = info
     for gauge in cfg.discharge:
         values, info = discharge_series(gauge, steps)
@@ -133,8 +139,11 @@ def _steps_of(series: Series, opts, steps: Steps, how: str, where: str):
     return values, counts, interval
 
 
-def station_matrix(table: StationTable, steps: Steps):
-    """Step values per column (columns × steps), column names and a report."""
+def station_matrix(table: StationTable, steps: Steps, with_stations: bool = False):
+    """Step values per column (columns × steps), column names and a report.
+
+    With ``with_stations`` the station records (with coordinates) are returned too.
+    """
     where = f"[forcing.{table.variable}]"
     if table.stations is not None:
         try:
@@ -279,7 +288,44 @@ def station_matrix(table: StationTable, steps: Steps):
         "unused_series": unused,
         "qc_warnings": warnings,
     }
-    return matrix, [str(s.column) for s in stations], report
+    names = [str(s.column) for s in stations]
+    if with_stations:
+        return matrix, names, report, stations
+    return matrix, names, report
+
+
+def idw_grids(
+    table: StationTable,
+    stations: list[Station],
+    matrix: np.ndarray,
+    out: Path,
+    steps: Steps,
+    thiessen: Path | None,
+) -> tuple[Path, dict[str, Any]]:
+    """Interpolate the filled table onto the model grid (forcing/idw.py)."""
+    where = f"[forcing.{table.variable}.idw]"
+    opts = table.idw_options
+    if not opts.grid.exists():
+        raise ForcingError(
+            f"{where}: no model grid {opts.grid}; run 'rffm-maps prepare' or set 'grid'"
+        )
+    try:
+        grid = read_ascii(opts.grid)
+        xy = np.array([[s.x, s.y] for s in stations], dtype=float)
+        return idw.interpolate(
+            opts,
+            grid,
+            opts.grid,
+            xy,
+            [s.column for s in stations],
+            matrix,
+            out,
+            table.spec.how,
+            steps.n * steps.dt / 525960.0,
+            read_ascii(thiessen) if thiessen else None,
+        )
+    except ValueError as exc:
+        raise ForcingError(f"{where}: {exc}") from None
 
 
 def pet_steps(

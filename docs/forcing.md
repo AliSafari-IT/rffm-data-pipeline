@@ -84,6 +84,39 @@ Options of a table (all but `series` optional):
 | `file` | `P.txt` … | output file name |
 | `method`, `latitude`, `latitude_field`, `tmin_series`, `tmax_series`, `factor` | — | PET computed from temperature (`[forcing.pet]` only, see below) |
 
+## IDW grids (instead of Thiessen)
+
+A station table can also be interpolated onto the model grid by inverse distance
+weighting, as an alternative to the Thiessen grids:
+
+```toml
+[forcing.precipitation.idw]   # also [forcing.pet.idw], [forcing.temperature.idw]
+power = 2                     # weight 1/d^power (default 2)
+radius = 30000                # map units; only stations this close (default: all)
+max_stations = 8              # of those, the nearest N (default: all)
+# grid = "maps/mask.asc"      model grid (default: mask.asc of the map preparation)
+# file = "P_idw.bsq"          default: <table>_idw.bsq
+```
+
+The station table is written as before; the grids come from its filled values, so they
+agree with it step by step. A cell on a station takes that station's value; a cell with
+no station within `radius` takes its nearest station. The cells are those of `grid`: its
+non-NODATA cells, or the cells holding 1 when it is a 0/1 mask. Weights depend only on the
+geometry, so each station has a fixed share of the areal mean.
+
+Output: `P_idw.bsq` and `P_idw.hdr`, an ESRI band-sequential file with one band per
+table row: float32, little-endian, north row first, `-9999` outside the grid's cells.
+GDAL and QGIS open it (EHdr driver), Python with
+`rffm_data_pipeline.forcing.idw.read_gridded`, Fortran with `access='stream'`. It is the
+proposed gridded forcing input of rffm-wetspa
+[#7](https://github.com/AliSafari-IT/rffm-wetspa/issues/7). The file holds steps × rows ×
+columns × 4 bytes (a 100 × 100 grid over ten hourly years: 3.5 GB).
+
+`forcing.json` records under `tables.P.txt.idw` the grid, cells, options, the number of
+cells left to their nearest station, `station_shares` (each station's share of the areal
+mean) beside `thiessen_shares` when `thiessen_p.asc` is on the same grid, and the areal
+mean (and mean per year for P and PET), for comparing IDW with Thiessen.
+
 ## PET from air temperature
 
 Where a catchment has temperature records but no PET series, `PET.txt` can be computed:
