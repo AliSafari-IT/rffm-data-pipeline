@@ -228,6 +228,9 @@ def write_stations(path: Path, hx: np.ndarray, hy: np.ndarray, lonlat: bool = Fa
     ]
     layer: dict = {"type": "FeatureCollection", "features": features}
     if not lonlat:
+        # The "crs" member (GeoJSON 2008) tells rffm-maps prepare to project the points
+        # onto the model grid; "crs_proj4" is kept for older readers.
+        layer["crs"] = {"type": "name", "properties": {"name": HRAP_PROJ4}}
         layer["crs_proj4"] = HRAP_PROJ4
     path.write_text(json.dumps(layer, indent=1) + "\n")
     return path

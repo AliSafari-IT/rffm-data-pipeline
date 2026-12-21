@@ -86,7 +86,9 @@ Each HRAP cell becomes a station `h<x>_<y>` at its centre. Outputs:
 * `precip_hrap.csv`: `wide` layout, mm per hour, empty where the cell or the hour is
   missing;
 * `stations_hrap.geojson`: `ID`, `NR1` (the station-table column), `hrap_x`, `hrap_y`,
-  `lon`, `lat`; coordinates in HRAP metres (below), or degrees with `--lonlat`;
+  `lon`, `lat`; coordinates in HRAP metres (below), or degrees with `--lonlat`. The
+  HRAP layer names its CRS in a GeoJSON `crs` member, so `rffm-maps prepare` projects
+  the points onto the model grid;
 * `precip_hrap.json`: hours read, hours missing, unreadable files.
 
 The Thiessen polygons of the cell centres are the HRAP cells, so the `thiessen_p.asc`

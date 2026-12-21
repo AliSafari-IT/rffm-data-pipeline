@@ -108,10 +108,57 @@ def warp_to(
     return arr
 
 
-def vector_points(path: str | Path, field: str | None) -> list[tuple[float, float, int]]:
-    """(x, y, value) of every point; value from ``field`` or 1..N in file order."""
-    gdal, _ = _gdal()
+def declared_crs(path: str | Path) -> str | None:
+    """CRS a vector layer declares itself, as WKT; None when it declares none.
+
+    A GeoJSON file counts only with a ``crs`` member: OGR takes any other GeoJSON to be
+    lon/lat (RFC 7946), but projects here often keep projected coordinates in GeoJSON
+    without one, so those are taken to be in ``[project] crs`` already.
+    """
+    gdal, osr = _gdal()
     from osgeo import ogr
+
+    path = Path(path)
+    if path.suffix.lower() in (".geojson", ".json"):
+        import json
+
+        crs = json.loads(path.read_text(encoding="utf-8")).get("crs")
+        name = ((crs or {}).get("properties") or {}).get("name") if isinstance(crs, dict) else None
+        if not name:
+            return None
+        srs = osr.SpatialReference()
+        srs.SetFromUserInput(str(name))
+        return srs.ExportToWkt()
+    ds = ogr.Open(str(path))
+    if ds is None:
+        return None
+    srs = ds.GetLayer(0).GetSpatialRef()
+    wkt = srs.ExportToWkt() if srs is not None else None
+    ds = None
+    return wkt
+
+
+def vector_points(
+    path: str | Path, field: str | None, crs: str | None = None
+) -> list[tuple[float, float, int]]:
+    """(x, y, value) of every point; value from ``field`` or 1..N in file order.
+
+    With ``crs`` (the project CRS), points of a layer that declares another CRS are
+    projected into it; a layer without a declared CRS is taken to be in ``crs`` already.
+    """
+    gdal, osr = _gdal()
+    from osgeo import ogr
+
+    transform = None
+    source = declared_crs(path) if crs else None
+    if source:
+        src, dst = osr.SpatialReference(), osr.SpatialReference()
+        src.ImportFromWkt(source)
+        dst.SetFromUserInput(str(crs))
+        if not src.IsSame(dst):
+            for ref in (src, dst):
+                ref.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            transform = osr.CoordinateTransformation(src, dst)
 
     ds = ogr.Open(str(path))
     if ds is None:
@@ -132,7 +179,10 @@ def vector_points(path: str | Path, field: str | None) -> list[tuple[float, floa
             continue
         pt = geom.Centroid() if geom.GetGeometryName() != "POINT" else geom
         value = int(feat.GetField(use)) if use else n
-        out.append((pt.GetX(), pt.GetY(), value))
+        x, y = pt.GetX(), pt.GetY()
+        if transform is not None:
+            x, y = transform.TransformPoint(x, y)[:2]
+        out.append((x, y, value))
     ds = None
     return out
 
