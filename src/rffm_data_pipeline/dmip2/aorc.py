@@ -18,6 +18,7 @@ precipitation, so the station layer and the rest of the chain are those of
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -76,7 +77,7 @@ def http_fetch(key: str, base: str = BASE, retries: int = 3, timeout: float = 60
                 return None
             if attempt == retries:
                 raise AorcError(f"{url}: HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             if attempt == retries:
                 raise AorcError(f"{url}: {exc}") from None
         time.sleep(2**attempt)

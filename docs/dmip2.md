@@ -166,6 +166,15 @@ converted from ft³/s and from local time (`tz_cd`) to UTC; readings flagged `Ic
 sloa4 1 472 vs 1 489, wtto2 1 636 vs 1 645). HRAP cells overlapping each basin: talo2
 194, eldo2 76, tifm7 172, bluo2 116.
 
+**Results (December 2026, 1995-10-01 to 2006-09-30, 96 432 hours).** AORC: no
+missing hours; mean precipitation talo2 1 149 mm/yr, eldo2 1 204, tifm7 1 072,
+bluo2 942; mean air temperature 13.6-16.4 °C. USGS: the six gauges that also have
+DMIP2 `.q01` files agree with them hour by hour over 1995-10 to 2002-09 (correlation
+0.999-1.000, mean flows within 0.2 %), which checks the time-zone and hour handling.
+Missing hours: outlets 0.7-6.5 %; several interior gauges start late (peach, caves,
+powel, lanag, connr: NWIS records begin 2000-2003), so they only serve the
+verification period.
+
 **Difference from the thesis.** AORC is a different precipitation analysis (gauge-
 and radar-based, made for calibrating the National Water Model) from the DMIP2 ABRFC
 multisensor grids, so simulations will not reproduce the thesis numbers exactly;

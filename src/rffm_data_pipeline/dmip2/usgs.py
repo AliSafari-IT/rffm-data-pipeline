@@ -15,6 +15,7 @@ non-numeric codes are dropped.
 
 from __future__ import annotations
 
+import http.client
 import time
 import urllib.error
 import urllib.parse
@@ -129,7 +130,7 @@ def http_get(url: str, retries: int = 3, timeout: float = 120.0) -> str:
                 return ""
             if attempt == retries or exc.code == 403:
                 raise UsgsError(f"{url}: HTTP {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             if attempt == retries:
                 raise UsgsError(f"{url}: {exc}") from None
         time.sleep(2**attempt)
