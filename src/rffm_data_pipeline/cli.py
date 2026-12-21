@@ -1,4 +1,4 @@
-"""Command line: ``rffm-maps status | prepare | check-grids | forcing | compare``,
+"""Command line: ``rffm-maps status | prepare | check-grids | forcing | package | compare``,
 ``synthetic | tables | qgis-plugin``, and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma import."""
 
 from __future__ import annotations
@@ -74,6 +74,46 @@ def _forcing(args: argparse.Namespace) -> int:
     if result.report.get("qc_report"):
         print(f"  QC report: {result.output_dir / result.report['qc_report']}")
     return 0
+
+
+def _package(args: argparse.Namespace) -> int:
+    from .package import PackageError, build_package
+
+    try:
+        result = build_package(
+            args.project,
+            args.output,
+            maps_dir=args.maps,
+            forcing_dir=args.forcing,
+            force=args.force,
+        )
+    except PackageError as exc:
+        print(f"rffm-maps: {exc}", file=sys.stderr)
+        return 1
+    m = result.manifest
+    period = m["period"]
+    print(f"WetSpa package written to {result.output_dir} ({m['status']})")
+    print(
+        f"  {period['steps']} steps of {period['dt_hours']} h, {period['first_row']} to "
+        f"{period['last_row']}"
+    )
+    for g in m["gauges"]:
+        print(f"  gauge {g['name']}: subbasin {g['subbasin']} ({g['from']}), {g['file']}")
+    print(
+        f"  {len(m['files'])} files in package.json; run: rffm-wetspa run "
+        f"{result.output_dir / 'wetspa.json'}"
+    )
+    return 0
+
+
+def _verify_package(args: argparse.Namespace) -> int:
+    from .package import verify_package
+
+    bad = verify_package(args.run)
+    for line in bad:
+        print(f"  {line}")
+    print(f"{args.run}: " + ("package differs from package.json" if bad else "package OK"))
+    return 1 if bad else 0
 
 
 def _compare(args: argparse.Namespace) -> int:
@@ -430,6 +470,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("project", help="project folder with maps.toml ([forcing]), or the TOML file")
     s.add_argument("-o", "--output", help="output folder (default: [forcing] output_dir)")
     s.set_defaults(func=_forcing)
+
+    s = sub.add_parser(
+        "package", help="write a run-ready WetSpa folder (maps, tables, wetspa.json, package.json)"
+    )
+    s.add_argument("project", help="project folder with maps.toml, or the TOML file")
+    s.add_argument("-o", "--output", help="package folder (default: [package] output_dir, run)")
+    s.add_argument("--maps", help="prepared maps (default: [project] output_dir)")
+    s.add_argument("--forcing", help="forcing tables (default: [forcing] output_dir)")
+    s.add_argument("--force", action="store_true", help="replace an earlier package")
+    s.set_defaults(func=_package)
+
+    s = sub.add_parser("verify-package", help="check a package's files against package.json")
+    s.add_argument("run", type=Path, help="package folder")
+    s.set_defaults(func=_verify_package)
 
     s = sub.add_parser("compare", help="compare derived maps with reference maps")
     s.add_argument("new", help="folder of derived maps")
