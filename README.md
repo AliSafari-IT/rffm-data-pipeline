@@ -52,7 +52,8 @@ rffm-maps forcing examples/synthetic -o out/forcing
 ## Data inventory
 
 The datasets each test basin needs, where they come from, and what is still missing:
-[docs/data-inventory.md](docs/data-inventory.md).
+[docs/data-inventory.md](docs/data-inventory.md). `rffm-maps dmip2` imports the DMIP2
+Oklahoma test basin data: [docs/dmip2.md](docs/dmip2.md).
 
 ## Getting started
 
