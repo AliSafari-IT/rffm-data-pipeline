@@ -1,4 +1,7 @@
-"""Command line: ``rffm-maps prepare | forcing | compare | synthetic | tables | qgis-plugin``."""
+"""Command line: ``rffm-maps prepare | check-grids | forcing | compare | synthetic | tables``.
+
+Also ``rffm-maps qgis-plugin``.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +24,20 @@ def _prepare(args: argparse.Namespace) -> int:
         print(f"  {name}.asc")
     if result.intermediate:
         print(f"  intermediate/: {', '.join(sorted(result.intermediate))}")
+    return 0
+
+
+def _check_grids(args: argparse.Namespace) -> int:
+    from .maps.check import check_grids, text_report
+
+    strict = True if args.strict else None
+    check = check_grids(args.project, args.maps, strict=strict, diff_dir=args.diff_dir)
+    print(text_report(check), end="")
+    if args.json:
+        Path(args.json).write_text(json.dumps(check.as_dict(), indent=2) + "\n")
+    if check.failed:
+        print("rffm-maps: strict: input grids are not on the elevation grid", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -119,6 +136,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--output", help="output folder (default: [project] output_dir)")
     s.add_argument("--keep-work", action="store_true", help="keep the GIS work files")
     s.set_defaults(func=_prepare)
+
+    s = sub.add_parser(
+        "check-grids",
+        help="check input grid headers, extent, NODATA holes and user flowdir/subbasins",
+    )
+    s.add_argument("project", help="project folder with maps.toml, or the TOML file")
+    s.add_argument(
+        "--maps", help="prepared maps (mask, flowdir, watershed); default: [project] output_dir"
+    )
+    s.add_argument("--strict", action="store_true", help="fail on a mismatch ([project] strict)")
+    s.add_argument("--json", help="write the check as JSON")
+    s.add_argument("--diff-dir", help="write 0/1 grids of the cells where user layers differ")
+    s.set_defaults(func=_check_grids)
 
     s = sub.add_parser("forcing", help="build the station tables (P, PET, T, Q) of a project")
     s.add_argument("project", help="project folder with maps.toml ([forcing]), or the TOML file")

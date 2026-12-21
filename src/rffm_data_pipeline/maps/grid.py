@@ -96,6 +96,11 @@ class Grid:
         return replace(self, data=data)
 
 
+def describe_lattice(lat: Lattice) -> str:
+    """``ncols x nrows cells of cellsize from (xll, yll)``, for messages."""
+    return f"{lat.ncols} x {lat.nrows} cells of {lat.cellsize:g} from ({lat.xll:g}, {lat.yll:g})"
+
+
 def read_header(path: str | os.PathLike[str]) -> tuple[Lattice, float | None, int]:
     """Lattice, nodata value and number of header lines of an ESRI ASCII grid."""
     keys: dict[str, str] = {}
