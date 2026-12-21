@@ -30,6 +30,11 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
   rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
 ```
 
+`rffm-maps check-grids PROJECT` checks the input grids first: header, extent, cell size,
+NODATA and CRS of each against the elevation grid, NODATA holes in the catchment, and an
+optional user flow direction and subbasin layer against the derived ones. No GIS is needed
+for ESRI ASCII inputs. See [Grid check](docs/map-preparation.md#grid-check).
+
 ## Forcing tables
 
 `rffm-maps forcing` turns raw station series (hourly or daily, in long, wide or

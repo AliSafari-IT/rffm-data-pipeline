@@ -15,7 +15,7 @@ import numpy as np
 
 from .. import __version__
 from .config import ProjectConfig
-from .grid import Grid, write_ascii
+from .grid import Grid, describe_lattice, write_ascii
 from .qgis import QgisProcess, Runner
 from .recipes import RecipeInputs, RecipeOutput, get_recipe
 from .terrain import TerrainMaps, load_base_map, run_terrain
@@ -57,9 +57,9 @@ def prepare_maps(
         landuse = soil = None
         alignment: dict[str, str] = {}
         if recipe.needs_landuse:
-            landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment)
+            landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment, cfg.strict)
         if recipe.needs_soil:
-            soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment)
+            soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment, cfg.strict)
         options = dict(cfg.model_options)
         if options.get("tables"):
             options["tables"] = str(cfg.root / Path(options["tables"]).expanduser())
@@ -124,18 +124,32 @@ def write_maps(out: Path, result: RecipeOutput) -> tuple[dict[str, Path], dict[s
 
 
 def _aligned(
-    path: Path | None, name: str, terrain: TerrainMaps, crs: str | None, notes: dict[str, str]
+    path: Path | None,
+    name: str,
+    terrain: TerrainMaps,
+    crs: str | None,
+    notes: dict[str, str],
+    strict: bool = False,
 ) -> Grid:
-    """A class map on the elevation grid; resampled (mode) when it is on another grid."""
+    """A class map on the elevation grid; resampled (mode) when it is on another grid.
+
+    With ``strict`` a map on another grid is an error instead (``[project] strict``).
+    """
     if path is None:
         raise ValueError(f"[inputs] needs '{name}' for this model")
     grid = load_base_map(path)
     if grid.lattice.same_as(terrain.lattice):
         notes[name] = "same grid as the elevation"
         return Grid(grid.data, terrain.lattice)
+    src = grid.lattice
+    if strict:
+        raise ValueError(
+            f"{name} map {path} is not on the elevation grid ({describe_lattice(src)} vs "
+            f"{describe_lattice(terrain.lattice)}) and [project] strict = true; "
+            "run rffm-maps check-grids for details"
+        )
     from .gdalio import warp_to
 
-    src = grid.lattice
     data = warp_to(path, terrain.lattice, crs, "mode")
     if np.isnan(data[terrain.mask]).all():
         raise ValueError(f"{name} map {path} does not overlap the elevation grid")

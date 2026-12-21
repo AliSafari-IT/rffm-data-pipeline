@@ -135,3 +135,58 @@ def vector_points(path: str | Path, field: str | None) -> list[tuple[float, floa
         out.append((pt.GetX(), pt.GetY(), value))
     ds = None
     return out
+
+
+def raster_header(path: str | Path) -> tuple[Lattice, float | None, str | None]:
+    """Lattice, nodata value and CRS (WKT, None if none) of a GDAL raster, without its data."""
+    gdal, _ = _gdal()
+    ds = gdal.Open(str(path))
+    gt = ds.GetGeoTransform()
+    if gt[2] or gt[4] or abs(abs(gt[5]) - gt[1]) > 1e-9 * gt[1]:
+        raise ValueError(f"{path}: needs square, north-up cells")
+    lat = Lattice(ds.RasterXSize, ds.RasterYSize, gt[0], gt[3] + gt[5] * ds.RasterYSize, gt[1])
+    nodata = ds.GetRasterBand(1).GetNoDataValue()
+    wkt = ds.GetProjection() or None
+    ds = None
+    return lat, nodata, wkt
+
+
+def rasterize_ids(path: str | Path, lattice: Lattice, field: str | None = None) -> np.ndarray:
+    """Polygon ids burnt at cell centres of ``lattice`` (int64, 0 where no polygon).
+
+    The id is the integer attribute ``field``, or 1..N in file order without one. The
+    polygons must be in the grid's CRS (coordinates are burnt as they are).
+    """
+    gdal, _ = _gdal()
+    from osgeo import ogr
+
+    src = ogr.Open(str(path))
+    if src is None:
+        raise ValueError(f"cannot open vector layer {path}")
+    layer = src.GetLayer(0)
+    defn = layer.GetLayerDefn()
+    names = {
+        defn.GetFieldDefn(i).GetName().lower(): defn.GetFieldDefn(i).GetName()
+        for i in range(defn.GetFieldCount())
+    }
+    use = names.get(field.lower()) if field else None
+    if field and use is None:
+        raise ValueError(f"{path}: no field {field!r}")
+    mem = ogr.GetDriverByName("Memory").CreateDataSource("ids")
+    out_layer = mem.CreateLayer("ids", None, ogr.wkbUnknown)
+    out_layer.CreateField(ogr.FieldDefn("rffm_id", ogr.OFTInteger64))
+    for n, feat in enumerate(layer, start=1):
+        geom = feat.GetGeometryRef()
+        if geom is None:
+            continue
+        f = ogr.Feature(out_layer.GetLayerDefn())
+        f.SetGeometry(geom.Clone())
+        f.SetField("rffm_id", int(feat.GetField(use)) if use else n)
+        out_layer.CreateFeature(f)
+    ds = gdal.GetDriverByName("MEM").Create("", lattice.ncols, lattice.nrows, 1, gdal.GDT_Int32)
+    top = lattice.yll + lattice.nrows * lattice.cellsize
+    ds.SetGeoTransform((lattice.xll, lattice.cellsize, 0.0, top, 0.0, -lattice.cellsize))
+    gdal.RasterizeLayer(ds, [1], out_layer, options=["ATTRIBUTE=rffm_id"])
+    arr = ds.GetRasterBand(1).ReadAsArray().astype(np.int64)
+    ds = mem = src = None
+    return arr

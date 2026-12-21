@@ -48,10 +48,50 @@ result.maps["t0_h"]  # Path of t0_h.asc
 The station tables (P, PET, T, Q) come from the [forcing stage](forcing.md):
 `rffm-maps forcing PROJECT`.
 
-CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps compare NEW REFERENCE`,
+CLI: `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps check-grids PROJECT` (see
+[Grid check](#grid-check)), `rffm-maps compare NEW REFERENCE`,
 `rffm-maps tables FOLDER` (copy the default WetSpa tables for editing),
 `rffm-maps synthetic FOLDER`, `rffm-maps qgis-plugin` (see
 [In QGIS](#in-qgis-processing-provider-and-model)).
+
+## Grid check
+
+`rffm-maps check-grids PROJECT [--maps DIR] [--strict] [--json FILE] [--diff-dir DIR]`
+reports, before or after `prepare`:
+
+- **Headers.** `ncols`, `nrows`, lower-left corner, cell size, NODATA value and CRS of every
+  input raster (elevation, land use, soil, and the user layers below), with each difference
+  from the elevation grid. The CRS comes from the `.prj` beside an `.asc`, from a GeoTIFF
+  itself, or for the elevation grid from `[project] crs`; a layer without one is taken to be
+  in the elevation grid's CRS. A different NODATA value is a note, not a mismatch.
+- **Strict mode.** A map off the elevation grid is resampled by `prepare` (see Alignment
+  above). With `strict = true` in `[project]` (or `--strict`), `check-grids` exits with
+  status 1 on any mismatch and `prepare` stops instead of resampling.
+- **NODATA holes.** Cells inside the catchment mask where an input has no value, with
+  counts and the first cells (row, column, map coordinates). The mask is the prepared
+  `mask.asc` in `--maps` (default `[project] output_dir`) when `prepare` has run, else the
+  elevation grid's valid cells plus the NODATA holes they enclose.
+- **User flow direction and subbasins** (optional, checked only). Flow direction and
+  accumulation stay derived from the DEM, so runs stay reproducible; a flow-direction grid
+  (ArcInfo codes) or subbasin layer you have from elsewhere is compared with the derived
+  `flowdir` and `watershed` of a prepared run. Subbasins may be a raster or polygons (any
+  OGR format in the grid's CRS, burnt at cell centres, id from `subbasin_id_field` or 1..N);
+  their ids are matched to the derived watershed each overlaps most before counting
+  differing cells. `--diff-dir` writes `flowdir_diff.asc` and `subbasins_diff.asc` (1 where
+  they differ).
+
+```toml
+[project]
+strict = true
+
+[inputs]
+flowdir = "data/flowdir_user.asc"
+subbasins = "data/subbasins.shp"
+subbasin_id_field = "SUB_ID"
+```
+
+ESRI ASCII inputs need no GIS; GeoTIFF inputs and subbasin polygons need GDAL (the Docker
+image).
 
 ## Terrain step (model-independent)
 

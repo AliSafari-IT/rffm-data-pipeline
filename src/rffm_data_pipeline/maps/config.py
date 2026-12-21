@@ -6,11 +6,15 @@ A project folder holds the base maps, station layers and a TOML file::
     name = "demo"
     model = "wetspa"            # recipe; "none" for the terrain maps only
     crs = "EPSG:32631"          # optional, used for the GIS steps
+    strict = false              # true: fail on a map off the elevation grid, never resample
 
     [inputs]
     elevation = "data/elevation.asc"
     landuse = "data/landuse.asc"
     soil = "data/soil.asc"
+
+    flowdir = "data/flowdir.asc"      # optional, checked only (rffm-maps check-grids)
+    subbasins = "data/subbasins.shp"  # optional, raster or polygons, checked only
 
     [inputs.stations]           # one Thiessen grid per entry: thiessen_<key>.asc
     p = "stations/precip.geojson"
@@ -81,6 +85,11 @@ class ProjectConfig:
     terrain: TerrainOptions
     model_options: dict[str, Any]
     output_dir: Path
+    strict: bool = False
+    # User layers compared with the derived ones by ``check-grids``; never used to derive.
+    flowdir: Path | None = None
+    subbasins: Path | None = None
+    subbasin_id_field: str | None = None
 
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ProjectConfig:
@@ -128,7 +137,17 @@ class ProjectConfig:
             terrain=terrain,
             model_options=dict(raw.get(model, {})),
             output_dir=rel(out),
+            strict=_bool(project.get("strict", False), "project.strict"),
+            flowdir=opt("flowdir"),
+            subbasins=opt("subbasins"),
+            subbasin_id_field=inputs.get("subbasin_id_field"),
         )
+
+
+def _bool(value: Any, key: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{key} must be true or false")
+    return value
 
 
 def _terrain_options(raw: dict[str, Any], rel) -> TerrainOptions:
