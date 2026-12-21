@@ -68,6 +68,44 @@ jobs:
           b = r[\"water_balance\"][\"Q.txt\"]; assert b[\"area_from\"] == \"mask.asc\", b
           print(b[\"area_km2\"], \"km2\", b[\"years\"])"
             awk "/## Water balance/{f=1} f" out/forcing/qc-report.md'
+      - name: rffm-maps package examples/synthetic (run-ready WetSpa folder)
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo --entrypoint bash \
+            rffm-data-pipeline:ci -c '
+            set -e
+            rffm-maps package examples/synthetic -o out/run --maps out/synthetic --forcing out/forcing
+            rffm-maps verify-package out/run
+            cat out/run/wetspa.json'
+      - name: Check out rffm-wetspa (private; secret RFFM_WETSPA_TOKEN or RFFM_PROJECT_TOKEN)
+        id: wetspa
+        env:
+          TOKEN: ${{ secrets.RFFM_WETSPA_TOKEN || secrets.RFFM_PROJECT_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ] && git clone -q --depth 1 \
+              "https://x-access-token:${TOKEN}@github.com/AliSafari-IT/rffm-wetspa.git" wetspa-src; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::rffm-wetspa could not be checked out (no token with access to it); WetSpa run on the package skipped"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.wetspa.outputs.ok == 'true'
+        with:
+          python-version: "3.12"
+      - name: WetSpa runs on the package
+        if: steps.wetspa.outputs.ok == 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gfortran cmake
+          cmake -S wetspa-src/core -B wetspa-build -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build wetspa-build -j
+          python -m pip install -q ./wetspa-src/python
+          RFFM_WETSPA_BIN="$PWD/wetspa-build/wetspa" rffm-wetspa run out/run/wetspa.json
+          python -c "
+          import json; r = json.load(open('out/run/output/run.json'))
+          lines = open('out/run/output/discharge.csv').read().splitlines()
+          assert r['time_steps'] == 31 and len(lines) == 32 and 'q_obs_m3s' in lines[0], r
+          assert [g['name'] for g in r['gauges']] == ['outlet'], r
+          print(r['cells'], 'cells,', r['subbasins'], 'subbasins,', r['time_steps'], 'steps')"
       - name: QGIS model rffm:mappreparation on examples/synthetic, same maps as the CLI
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
@@ -88,4 +126,5 @@ jobs:
             out/synthetic
             out/model
             out/forcing
+            out/run
           retention-days: 7

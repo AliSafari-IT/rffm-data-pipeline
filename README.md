@@ -58,6 +58,19 @@ PET records it computes PET from air temperature (Hargreaves, Oudin or Hamon). N
 rffm-maps forcing examples/synthetic -o out/forcing
 ```
 
+## Model package
+
+`rffm-maps package PROJECT -o RUN` hands a ready project over to the model: a folder with
+the WetSpa grids, the station tables, `wetspa.json` (period, step, gauges with their
+`obs_file`) and `package.json`, a manifest with the SHA-256 of every file. It refuses a
+project that `rffm-maps status` calls not ready, incomplete maps or stale forcing tables.
+`rffm-wetspa run RUN/wetspa.json` runs it as it is. See [docs/package.md](docs/package.md).
+
+```bash
+rffm-maps package examples/synthetic -o out/run --maps out/synthetic --forcing out/forcing
+rffm-maps verify-package out/run
+```
+
 ## Data inventory
 
 The datasets each test basin needs, where they come from, and what is still missing:
