@@ -21,8 +21,10 @@ CONFIG = """\
 # Synthetic basin for tests and CI: rffm-maps prepare examples/synthetic
 [project]
 name = "synthetic"
+description = "Synthetic 60 x 80 basin, January 2001, for tests and CI"
 model = "wetspa"
 crs = "EPSG:32631"
+dt_hours = 24
 
 [inputs]
 elevation = "data/elevation.asc"
@@ -44,8 +46,7 @@ radius_frequency = "T2"
 initial_moisture = { min_saturation = 0.2 }
 
 # Forcing tables: rffm-maps forcing examples/synthetic
-[forcing]
-dt_hours = 24
+[forcing]                        # dt_hours from [project]
 start = "2001-01-01"
 end = "2001-01-31"
 

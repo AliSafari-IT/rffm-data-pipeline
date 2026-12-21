@@ -4,8 +4,10 @@ A project folder holds the base maps, station layers and a TOML file::
 
     [project]
     name = "demo"
+    description = "..."         # optional
     model = "wetspa"            # recipe; "none" for the terrain maps only
-    crs = "EPSG:32631"          # optional, used for the GIS steps
+    crs = "EPSG:32631"          # EPSG code of the model grid (rffm-maps status requires it)
+    dt_hours = 24               # model time step; [forcing] dt_hours defaults to it
     strict = false              # true: fail on a map off the elevation grid, never resample
 
     [inputs]
@@ -90,6 +92,8 @@ class ProjectConfig:
     flowdir: Path | None = None
     subbasins: Path | None = None
     subbasin_id_field: str | None = None
+    description: str | None = None
+    dt_hours: int | None = None
 
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ProjectConfig:
@@ -141,7 +145,18 @@ class ProjectConfig:
             flowdir=opt("flowdir"),
             subbasins=opt("subbasins"),
             subbasin_id_field=inputs.get("subbasin_id_field"),
+            description=project.get("description"),
+            dt_hours=dt_hours(project.get("dt_hours"), "project.dt_hours"),
         )
+
+
+def dt_hours(value: Any, key: str) -> int | None:
+    """A model time step in whole hours (>= 1), or None when not given."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"{key} must be a whole number of hours >= 1")
+    return value
 
 
 def _bool(value: Any, key: str) -> bool:

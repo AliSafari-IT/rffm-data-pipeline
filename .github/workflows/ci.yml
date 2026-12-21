@@ -29,6 +29,8 @@ jobs:
       - name: Test
         # Tests marked "qgis" need qgis_process and run in the map-preparation job.
         run: pytest -m "not qgis" --cov --cov-report=term-missing
+      - name: rffm-maps status examples/synthetic (project readiness)
+        run: rffm-maps status examples/synthetic -o status.json
       - name: Build
         run: python -m pip wheel --no-deps -w dist .
 

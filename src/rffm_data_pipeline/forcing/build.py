@@ -23,6 +23,7 @@ from .steps import (
     fill_interpolate,
     fill_nearest,
     infer_interval,
+    resolve_timestamp,
     to_steps,
     write_station_table,
 )
@@ -123,6 +124,26 @@ def _read(opts, column_ids: dict[int, str] | None = None) -> dict[str, Series]:
     return series
 
 
+def raw_period(series: Series, interval: int | None, timestamp: str) -> list[str] | None:
+    """The time a raw series covers, [from, to), over its non-missing values.
+
+    A value stamped at the end of its interval covers the interval before its time, one
+    stamped at the start the interval after it. None when the series has no value.
+    """
+    finite = np.isfinite(series.values)
+    if not finite.any():
+        return None
+    times = series.times[finite]
+    first, last = times[0], times[-1]
+    if interval:
+        width = np.timedelta64(int(interval), "m")
+        if resolve_timestamp(series, int(interval), timestamp) == "end":
+            first = first - width
+        else:
+            last = last + width
+    return [str(first), str(last)]
+
+
 def _qc_options(opts, variable: str) -> qc.QcOptions:
     return opts.qc_options if opts.qc_options is not None else qc.DEFAULTS[variable]
 
@@ -204,6 +225,7 @@ def station_matrix(table: StationTable, steps: Steps, with_stations: bool = Fals
                     "column": st.column,
                     "station": st.id,
                     "raw_interval_min": interval,
+                    "raw_period": raw_period(series[st.id], interval, table.timestamp),
                     "complete_steps": int(np.isfinite(values).sum()),
                     **pet_info,
                     "qc": qc_info,
@@ -223,6 +245,7 @@ def station_matrix(table: StationTable, steps: Steps, with_stations: bool = Fals
                 "column": st.column,
                 "station": st.id,
                 "raw_interval_min": interval,
+                "raw_period": raw_period(series[st.id], interval, table.timestamp),
                 "raw_values": int(np.isfinite(raw.values[inside]).sum()),
                 "complete_steps": int(np.isfinite(values).sum()),
                 "qc": qc_info,
@@ -437,6 +460,7 @@ def discharge_series(gauge: DischargeTable, steps: Steps):
         "series": str(gauge.series),
         "series_sha256": _sha256(gauge.series),
         "raw_interval_min": interval,
+        "raw_period": raw_period(series[sid], interval, gauge.timestamp),
         "complete_steps": int(complete.sum()),
         "missing_steps": int((~complete).sum()),
         "missing_value": MISSING_DISCHARGE,

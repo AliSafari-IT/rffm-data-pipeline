@@ -3,7 +3,7 @@
 ::
 
     [forcing]
-    dt_hours = 24                   # model time step
+    dt_hours = 24                   # model time step (default: [project] dt_hours)
     start = "2001-01-01"            # start of the first step
     end = "2001-12-31"              # start of the last step (inclusive)
     label = "start"                 # rows are dated by the start of their step, or "end"
@@ -51,7 +51,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from ..maps.config import ConfigError
+from ..maps.config import ConfigError, dt_hours
 from . import qc
 
 
@@ -186,12 +186,19 @@ class ForcingConfig:
             p = Path(str(value)).expanduser()
             return p if p.is_absolute() else root / p
 
-        for key in ("dt_hours", "start", "end"):
+        for key in ("start", "end"):
             if key not in f:
                 raise ConfigError(f"[forcing] needs '{key}'")
-        dt = f.pop("dt_hours")
-        if not isinstance(dt, int) or dt < 1:
-            raise ConfigError("forcing.dt_hours must be a whole number of hours >= 1")
+        project_dt = dt_hours(raw.get("project", {}).get("dt_hours"), "project.dt_hours")
+        dt = dt_hours(f.pop("dt_hours", None), "forcing.dt_hours")
+        if dt is None:
+            if project_dt is None:
+                raise ConfigError("[forcing] needs 'dt_hours' (or set it in [project])")
+            dt = project_dt
+        elif project_dt is not None and dt != project_dt:
+            raise ConfigError(
+                f"forcing.dt_hours = {dt} differs from project.dt_hours = {project_dt}"
+            )
         label = f.pop("label", "start")
         if label not in ("start", "end"):
             raise ConfigError("forcing.label must be 'start' or 'end'")
