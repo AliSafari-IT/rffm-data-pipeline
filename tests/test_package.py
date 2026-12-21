@@ -18,6 +18,7 @@ from rffm_data_pipeline.package import (
     REQUIRED_GRIDS,
     PackageError,
     build_package,
+    kg_per_step,
     verify_package,
 )
 
@@ -239,3 +240,15 @@ def test_package_runs_in_wetspa(project, tmp_path):
     lines = (out / "discharge.csv").read_text().splitlines()
     assert len(lines) == 1 + 31 and "q_obs_m3s" in lines[0]
     assert (out / "gauges.csv").exists()
+
+
+def test_package_gives_kg_per_step_for_other_steps(project):
+    toml = project / "maps.toml"
+    text = toml.read_text().replace("dt_hours = 24", "dt_hours = 48", 1)
+    toml.write_text(text.replace('end = "2001-01-31"', 'end = "2001-01-29"', 1))
+    build_forcing(project)
+    c = build_package(project).config
+    assert c["dt_hours"] == 48
+    assert c["parameters"]["kg"] == pytest.approx(1 - 0.99**2)
+    assert kg_per_step(1) == pytest.approx(1 - 0.99 ** (1 / 24))
+    assert kg_per_step(24) == pytest.approx(0.01)

@@ -84,6 +84,14 @@ OWNED_KEYS = {
 }
 GAUGE_NAME = re.compile(r"[^A-Za-z0-9_]")
 
+#: A-priori groundwater recession coefficient per day (rffm_wetspa.parameters, ``kg``).
+KG_PER_DAY = 0.01
+
+
+def kg_per_step(dt_hours: int, per_day: float = KG_PER_DAY) -> float:
+    """``kg`` for a step of ``dt_hours``: exact for a linear reservoir."""
+    return 1.0 - (1.0 - per_day) ** (dt_hours / 24.0)
+
 
 class PackageError(ValueError):
     """The project cannot be packaged; ``problems`` lists why."""
@@ -213,6 +221,9 @@ def build_package(
             "routing": "river",
         }
     )
+    if fcfg.dt_hours != 24:
+        # WetSpa's default kg is per day; give it per step (rffm-wetspa docs/parameterization.md).
+        config["parameters"] = {"kg": kg_per_step(fcfg.dt_hours)}
     for key, value in extra.items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
             config[key] = {**config[key], **value}
