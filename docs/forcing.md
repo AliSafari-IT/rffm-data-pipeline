@@ -205,6 +205,51 @@ qc = { outlier_factor = 8, suspect = "remove", annual_range = [300, 1500] }
 The thresholds are first screens, not proof: look at what they flag before removing
 suspect values, and tighten them for a basin once its climate is known.
 
+## Water balance
+
+For every discharge table, Q (m³/s, step mean) is turned into a depth over the gauge's
+catchment, `Q [mm/step] = Q · dt [s] / A [m²] · 1000`, and set against the catchment's
+P and PET. Per calendar year (by the start of a step) and for the whole period,
+`forcing.json` (`water_balance`, per Q file) and `qc-report.md` (*Water balance*) give
+P, PET and Q in mm, the runoff ratio Q/P, P − Q, and (P − Q)/PET. All sums run over the
+steps where Q is known, so that gaps in Q do not lower the ratio.
+
+The catchment:
+
+| `[[forcing.discharge]]` key | meaning |
+|---|---|
+| `catchment` | a grid of the catchment: its valid, non-zero cells; default for the first gauge: `mask.asc` of the map preparation (`[project] output_dir`) |
+| `catchment_ids` | only the cells with these values, e.g. the `watershed.asc` subcatchments upstream of an interior gauge |
+| `area_km2` | the area, e.g. the agency's published one; wins over the grid's for the area |
+
+P and PET over the catchment are the station columns weighted by their Thiessen cells
+inside it (`thiessen_p.asc`, `thiessen_e.asc` on the same grid), else the plain mean of
+the stations. A gauge without a catchment is reported as not computed.
+
+Warnings, for years where Q covers at least `balance_min_coverage` of the steps:
+Q > P (a wrong area, wrong Q units or missing precipitation), and a runoff ratio outside
+`runoff_ratio`. (P − Q)/PET above 1 over several years is worth a look too: the
+catchment loses more water than it can evaporate (groundwater export, a too large area
+or too much rain), though a single year can also be storage change.
+
+```toml
+[forcing.qc]
+balance = true                 # false: no water balance
+runoff_ratio = [0.05, 0.9]     # plausible yearly Q/P
+balance_min_coverage = 0.8     # share of steps with Q a year needs to be checked
+
+[[forcing.discharge]]
+name = "tifm7"
+series = "series/q.csv"
+layout = "wide"
+station = "tifm7"
+area_km2 = 2222                # NLDI basin; or catchment = "maps/mask.asc"
+```
+
+DMIP2 basins with the public data (AORC P, Hamon PET at 36° N, USGS Q, NLDI areas),
+water years 1995-10 to 2006-09, daily steps: runoff ratios eldo2 0.29, talo2 0.28,
+tifm7 0.24, bluo2 0.19, every year inside 0.05–0.9, (P − Q)/PET 0.64–0.81.
+
 ## Time zones
 
 Times are read as they are written; the pipeline does not convert time zones or
@@ -227,6 +272,7 @@ daylight saving show a repeated hour (rejected as a repeated time) and a missing
   WetSpa has no missing-value code for P, PET and T.
 - **Thiessen check.** When the project's maps folder (`[project] output_dir`) holds
   `thiessen_<p|e|t>.asc`, every station column the grid uses must be in the table.
+- **Water balance.** See above; `rffm-maps forcing` prints its warnings with the QC ones.
 - **Report.** `forcing.json` lists per table and station the raw interval, raw values,
   complete steps, values filled per method, totals, means per year, minimum and maximum,
   plus the SHA-256 of each series file, and the QC results.

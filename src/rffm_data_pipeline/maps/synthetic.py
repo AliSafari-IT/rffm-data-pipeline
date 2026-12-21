@@ -140,6 +140,9 @@ def write_basin(folder: str | Path, seed: int = 7) -> Path:
     return folder
 
 
+Q_SCALE = 0.03  # m³/s per unit of the recession level
+
+
 def write_series(folder: Path, seed: int = 7) -> None:
     """A month (January 2001) of station series in four layouts, with gaps."""
     rng = np.random.default_rng(seed)
@@ -188,13 +191,14 @@ def write_series(folder: Path, seed: int = 7) -> None:
         (tdir / f"{sid}.csv").write_text("\n".join(lines) + "\n")
 
     # Discharge: hourly at the outlet, recession with storm peaks; days 20-21 missing.
+    # Scaled to the few km² of the basin: about a third of the rain runs off.
     q = np.empty(n)
     level = 0.8
     for i in range(n):
         level = 0.97 * level + 0.03 * 0.5 + 0.04 * storm[i]
-        q[i] = level
+        q[i] = level * Q_SCALE
     lines = ["time,Q_outlet"]
     for i, (t, v) in enumerate(zip(hours, q, strict=True)):
         missing = 19 * 24 <= i < 21 * 24
-        lines.append(f"{str(t).replace('T', ' ')},{'NA' if missing else f'{v:.3f}'}")
+        lines.append(f"{str(t).replace('T', ' ')},{'NA' if missing else f'{v:.4f}'}")
     (folder / "discharge_hourly.csv").write_text("\n".join(lines) + "\n")

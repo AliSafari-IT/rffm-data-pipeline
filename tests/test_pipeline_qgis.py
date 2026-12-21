@@ -103,3 +103,17 @@ def test_forcing_matches_the_thiessen_grids(run, tmp_path):
     assert report["P.txt"]["thiessen"]["columns_used"] == [1, 2, 3]
     assert report["PET.txt"]["thiessen"]["columns_used"] == [1, 2]
     assert report["T.txt"]["thiessen"] == {"grid": None}  # no thiessen_t in this project
+
+
+def test_forcing_water_balance_on_the_prepared_mask(run, tmp_path):
+    """The outlet's balance uses the prepared mask and the Thiessen cells inside it."""
+    from rffm_data_pipeline.forcing import ForcingConfig, build_forcing
+
+    _, out = run
+    cfg = ForcingConfig.load(EXAMPLE)
+    cfg.maps_dir = out
+    b = build_forcing(cfg, tmp_path).report["water_balance"]["Q.txt"]
+    assert b["area_from"] == "mask.asc" and 0 < b["area_km2"] <= 4.32
+    assert b["p_from"] == "Thiessen cells (thiessen_p.asc)"
+    (year,) = b["years"]
+    assert 0.05 < year["runoff_ratio"] < 0.9, year

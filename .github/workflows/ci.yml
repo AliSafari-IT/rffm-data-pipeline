@@ -62,7 +62,10 @@ jobs:
             rm -rf /tmp/p && cp -r examples/synthetic /tmp/p && cp -r out/synthetic /tmp/p/maps
             rffm-maps forcing /tmp/p -o out/forcing
             python3 -c "import json; r = json.load(open(\"out/forcing/forcing.json\"));
-          assert r[\"tables\"][\"P.txt\"][\"thiessen\"][\"columns_used\"] == [1, 2, 3]"'
+          assert r[\"tables\"][\"P.txt\"][\"thiessen\"][\"columns_used\"] == [1, 2, 3]
+          b = r[\"water_balance\"][\"Q.txt\"]; assert b[\"area_from\"] == \"mask.asc\", b
+          print(b[\"area_km2\"], \"km2\", b[\"years\"])"
+            awk "/## Water balance/{f=1} f" out/forcing/qc-report.md'
       - name: QGIS model rffm:mappreparation on examples/synthetic, same maps as the CLI
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \

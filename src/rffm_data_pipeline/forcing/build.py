@@ -13,7 +13,7 @@ import numpy as np
 
 from .. import __version__
 from ..maps.grid import read_ascii
-from . import idw, pet, qc
+from . import balance, idw, pet, qc
 from .config import DischargeTable, ForcingConfig, StationTable
 from .series import Series, SeriesError, read_series
 from .stations import Station, StationError, read_stations
@@ -67,8 +67,10 @@ def build_forcing(
         "label": cfg.label,
         "tables": {},
     }
+    matrices: dict[str, np.ndarray] = {}
     for table in cfg.tables:
         matrix, names, info, stations = station_matrix(table, steps, with_stations=True)
+        matrices.setdefault(table.variable, matrix)
         if cfg.maps_dir is not None:
             info["thiessen"] = check_thiessen(cfg.maps_dir, table, len(names))
         path = write_station_table(out / table.file, labels, matrix, names, table.decimals)
@@ -80,13 +82,22 @@ def build_forcing(
             )
             written[table.idw_options.file] = gpath
         report["tables"][table.file] = info
-    for gauge in cfg.discharge:
+    balances: dict[str, Any] = {}
+    for i, gauge in enumerate(cfg.discharge):
         values, info = discharge_series(gauge, steps)
         path = write_station_table(
             out / gauge.file, labels, values[None, :], ["q"], gauge.decimals, MISSING_DISCHARGE
         )
         written[gauge.file] = path
         report["tables"][gauge.file] = info
+        if cfg.balance:
+            balances[gauge.file] = {
+                "gauge": gauge.name,
+                **gauge_balance(cfg, gauge, i, values, matrices, steps),
+            }
+            info["qc_warnings"] += balances[gauge.file].get("warnings", [])
+    if balances:
+        report["water_balance"] = balances
     warnings = [w for info in report["tables"].values() for w in info.get("qc_warnings", [])]
     for w in warnings:
         log.warning("QC: %s", w)
@@ -435,6 +446,52 @@ def discharge_series(gauge: DischargeTable, steps: Steps):
         "qc_warnings": [],
     }
     return values, info
+
+
+def gauge_balance(
+    cfg: ForcingConfig,
+    gauge: DischargeTable,
+    index: int,
+    q: np.ndarray,
+    matrices: dict[str, np.ndarray],
+    steps: Steps,
+) -> dict[str, Any]:
+    """The water balance of a gauge's catchment (forcing/balance.py), or why it is skipped."""
+    if "precipitation" not in matrices:
+        return {"skipped": "no [forcing.precipitation] table"}
+    grid = gauge.catchment
+    if grid is None and gauge.area_km2 is None and index == 0 and cfg.maps_dir is not None:
+        if (cfg.maps_dir / "mask.asc").exists():
+            grid = cfg.maps_dir / "mask.asc"
+    if grid is None and gauge.area_km2 is None:
+        why = "set area_km2 or catchment" + (
+            "" if index else ", or run 'rffm-maps prepare' for maps/mask.asc"
+        )
+        return {"skipped": f"no catchment area: {why}"}
+    try:
+        basin = balance.catchment(gauge.area_km2, grid, gauge.catchment_ids)
+    except balance.BalanceError as exc:
+        raise ForcingError(f"[[forcing.discharge]] {gauge.name}: {exc}") from None
+
+    def basin_mean(variable: str, key: str):
+        m = matrices[variable]
+        thiessen = cfg.maps_dir / f"thiessen_{key}.asc" if cfg.maps_dir else None
+        w, how = balance.column_weights(m.shape[0], thiessen, basin)
+        return w @ m, how
+
+    p, p_from = basin_mean("precipitation", "p")
+    pet_values, pet_from = basin_mean("pet", "e") if "pet" in matrices else (None, None)
+    info, warnings = balance.water_balance(
+        q,
+        steps.starts(),
+        cfg.dt_hours,
+        basin,
+        p,
+        pet_values,
+        cfg.runoff_ratio,
+        cfg.balance_min_coverage,
+    )
+    return {**info, "p_from": p_from, "pet_from": pet_from, "warnings": warnings}
 
 
 def check_thiessen(maps_dir: Path, table: StationTable, ncolumns: int) -> dict[str, Any]:
