@@ -386,18 +386,20 @@ def build_project(
 
 
 def write_fws_pet(path: Path, gauge: str, first: str, last: str) -> None:
-    """Daily PET (mm/day) from the monthly FWS climatology, one column ``fws``.
+    """Hourly PET (mm) from the monthly FWS climatology, one column ``fws``.
 
-    Every day of a month has the monthly mean. ``first`` and ``last`` are ISO times; the
-    series covers whole days.
+    Every hour has 1/24 of the monthly mean day, stamped at its start (the forcing stage
+    does not disaggregate daily values). ``first`` and ``last`` are ISO times; the series
+    covers whole days.
     """
     monthly = FWS_MM_DAY[gauge]
-    days = np.arange(np.datetime64(first, "D"), np.datetime64(last, "D") + np.timedelta64(1, "D"))
-    months = days.astype("datetime64[M]").astype(int) % 12
+    end = np.datetime64(last, "D") + np.timedelta64(1, "D")
+    hours = np.arange(np.datetime64(first, "D"), end, np.timedelta64(1, "h"))
+    months = hours.astype("datetime64[M]").astype(int) % 12
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("date,fws\n")
-        for day, m in zip(days, months, strict=True):
-            fh.write(f"{day},{monthly[m]:g}\n")
+        fh.write("time,fws\n")
+        for hour, m in zip(hours, months, strict=True):
+            fh.write(f"{hour}:00,{monthly[m] / 24:.5f}\n")
 
 
 def _header(path: Path) -> list[str]:
@@ -459,9 +461,10 @@ def _maps_toml(gauge, crs, cell, ox, oy, interior, series, q_columns, start, end
     ]
     if "pet" in series:
         lines += [
-            "[forcing.pet]                    # DMIP2 free water surface evaporation, mm/day",
+            "[forcing.pet]                    # DMIP2 free water surface evaporation, mm",
             f'series = "series/{series["pet"]}"',
             'layout = "wide"',
+            'timestamp = "start"',
         ]
     else:
         lines += [

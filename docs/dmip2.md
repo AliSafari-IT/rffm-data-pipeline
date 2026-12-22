@@ -215,7 +215,7 @@ rffm-maps status projects/eldo2 && rffm-maps package projects/eldo2 -o runs/eldo
 twelve mean monthly values per basin, still online on the
 [DMIP2 evaporation page](https://www.weather.gov/owp/oh_hrl_dmip_2_evap) and kept in
 `FWS_MM_DAY`. The WetSpa parameters published for these basins were calibrated with it, so
-runs with those parameters need it. Each day gets the mean of its month. sloa4 has no
+runs with those parameters need it. Each hour gets 1/24 of the mean day of its month. sloa4 has no
 values of its own and uses those of wtto2, just downstream. `--pet oudin` computes PET from
 the AORC temperature instead, which follows the weather of each day but is a different
 quantity:
