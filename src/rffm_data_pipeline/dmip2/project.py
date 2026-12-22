@@ -13,7 +13,11 @@
   CRS, so ``prepare`` projects them; ``stations/gauges.geojson``: the interior gauges;
 * ``series/``: the AORC precipitation and temperature and the USGS discharge;
 * ``maps.toml``: outlet, interior gauges (link breaks, discharge tables with their area,
-  package gauges), PET from temperature (Oudin) and the forcing window of the series.
+  package gauges), PET and the forcing window of the series.
+
+PET is by default the free water surface (FWS) evaporation climatology of DMIP2, the
+potential evaporation the published WetSpa parameters were calibrated with; ``pet="oudin"``
+computes it from the AORC temperature instead.
 
 GDAL is needed (the QGIS image). Gauge locations are the NWIS site coordinates (USGS
 NLDI, December 2026); areas are those of the DMIP2 instructions.
@@ -86,6 +90,19 @@ WORLDCOVER_TO_IGBP: dict[int, int] = {
     95: 2,  # mangroves → evergreen broadleaf forest
     100: 16,  # moss and lichen → barren or sparsely vegetated
 }
+
+#: Mean monthly free water surface evaporation, mm/day, January to December: the PE data of
+#: DMIP2 (https://www.weather.gov/owp/oh_hrl_dmip_2_evap, read 2026-12-22). DMIP2 gives no
+#: values for sloa4; those of the Illinois River near Watts (wtto2) are used.
+FWS_MM_DAY: dict[str, tuple[float, ...]] = {
+    "tifm7": (0.86, 1.38, 2.24, 3.32, 4.29, 4.90, 4.97, 4.48, 3.57, 2.49, 1.52, 0.93),
+    "wtto2": (0.81, 1.34, 2.19, 3.28, 4.25, 4.85, 4.91, 4.41, 3.51, 2.42, 1.46, 0.87),
+    "sloa4": (0.81, 1.34, 2.19, 3.28, 4.25, 4.85, 4.91, 4.41, 3.51, 2.42, 1.46, 0.87),
+    "talo2": (0.84, 1.36, 2.23, 3.34, 4.32, 4.92, 5.00, 4.49, 3.58, 2.48, 1.49, 0.90),
+    "eldo2": (0.87, 1.40, 2.28, 3.38, 4.38, 5.00, 5.07, 4.57, 3.63, 2.53, 1.53, 0.92),
+    "bluo2": (1.68, 2.18, 2.98, 4.03, 4.98, 5.58, 5.67, 5.22, 4.36, 3.31, 2.36, 1.76),
+}
+PET_SOURCES = ("fws", "oudin")
 
 WORLDCOVER_URL = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map"
 
@@ -195,6 +212,7 @@ def build_project(
     end: str | None = None,
     margin_cells: int = 1,
     force: bool = False,
+    pet: str = "fws",
 ) -> dict:
     """Write the project folder of a DMIP2 parent basin; see the module docstring."""
     from ..maps.gdalio import _gdal
@@ -204,6 +222,10 @@ def build_project(
     gauge = gauge.lower()
     if gauge not in GAUGE_LONLAT:
         raise ProjectError(f"unknown DMIP2 gauge {gauge!r}: one of {', '.join(GAUGE_LONLAT)}")
+    if pet not in PET_SOURCES:
+        raise ProjectError(f"pet must be one of {', '.join(PET_SOURCES)}, not {pet!r}")
+    if pet == "fws" and gauge not in FWS_MM_DAY:
+        raise ProjectError(f"DMIP2 has no evaporation climatology for {gauge}: use --pet oudin")
     out = Path(output)
     if out.exists() and any(out.iterdir()) and not force:
         raise ProjectError(f"{out} is not empty (use --force to replace its files)")
@@ -326,7 +348,19 @@ def build_project(
     start = start or str(first)
     end = end or str(last)
     if len(start) > 10 and not start.endswith("T00:00"):
-        raise ProjectError("start must be at midnight (PET from temperature is daily)")
+        raise ProjectError("start must be at midnight (PET is daily)")
+    if pet == "fws":
+        series["pet"] = "pet.csv"
+        write_fws_pet(out / "series" / "pet.csv", gauge, start, end)
+        station = {
+            "type": "FeatureCollection",
+            "crs": {"type": "name", "properties": {"name": crs}},
+            "features": [
+                {"type": "Feature", "properties": {"ID": "fws"},
+                 "geometry": {"type": "Point", "coordinates": [round(ox, 1), round(oy, 1)]}}
+            ],
+        }  # fmt: skip
+        (out / "stations" / "pet.geojson").write_text(json.dumps(station, indent=1) + "\n")
 
     toml = _maps_toml(
         gauge, crs, cell, ox, oy, interior, series, q_columns, start, end, bool(interior)
@@ -343,11 +377,29 @@ def build_project(
         "landuse_cells": lu_counts,
         "soil": {"source": str(soil), "codes": soil_report["codes"]},
         "forcing_window": [start, end],
+        "pet": pet,
         "dem_tiles": [t.name for t in tiles],
         "landcover_tiles": [t.name for t in lc_tiles],
     }
     (out / "project.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
+
+
+def write_fws_pet(path: Path, gauge: str, first: str, last: str) -> None:
+    """Hourly PET (mm) from the monthly FWS climatology, one column ``fws``.
+
+    Every hour has 1/24 of the monthly mean day, stamped at its start (the forcing stage
+    does not disaggregate daily values). ``first`` and ``last`` are ISO times; the series
+    covers whole days.
+    """
+    monthly = FWS_MM_DAY[gauge]
+    end = np.datetime64(last, "D") + np.timedelta64(1, "D")
+    hours = np.arange(np.datetime64(first, "D"), end, np.timedelta64(1, "h"))
+    months = hours.astype("datetime64[M]").astype(int) % 12
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("time,fws\n")
+        for hour, m in zip(hours, months, strict=True):
+            fh.write(f"{hour}:00,{monthly[m] / 24:.5f}\n")
 
 
 def _header(path: Path) -> list[str]:
@@ -375,7 +427,7 @@ def _maps_toml(gauge, crs, cell, ox, oy, interior, series, q_columns, start, end
         "",
         "[inputs.stations]",
         'p = "stations/hrap_cells.geojson"',
-        'e = "stations/hrap_cells.geojson"',
+        f'e = "stations/{"pet" if "pet" in series else "hrap_cells"}.geojson"',
         't = "stations/hrap_cells.geojson"',
         "",
         "[terrain]",
@@ -406,13 +458,23 @@ def _maps_toml(gauge, crs, cell, ox, oy, interior, series, q_columns, start, end
         'layout = "wide"',
         'timestamp = "end"',
         "",
-        "[forcing.pet]                    # from the AORC temperature",
-        'method = "oudin"',
-        f'series = "series/{series["temperature"]}"',
-        'layout = "wide"',
-        'timestamp = "end"',
-        'latitude_field = "lat"',
     ]
+    if "pet" in series:
+        lines += [
+            "[forcing.pet]                    # DMIP2 free water surface evaporation, mm",
+            f'series = "series/{series["pet"]}"',
+            'layout = "wide"',
+            'timestamp = "start"',
+        ]
+    else:
+        lines += [
+            "[forcing.pet]                    # from the AORC temperature",
+            'method = "oudin"',
+            f'series = "series/{series["temperature"]}"',
+            'layout = "wide"',
+            'timestamp = "end"',
+            'latitude_field = "lat"',
+        ]
     for name in [gauge, *(n for n, _, _ in interior)]:
         if name not in q_columns:
             continue
