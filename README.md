@@ -75,7 +75,8 @@ rffm-maps verify-package out/run
 
 The datasets each test basin needs, where they come from, and what is still missing:
 [docs/data-inventory.md](docs/data-inventory.md). `rffm-maps dmip2` imports the DMIP2
-Oklahoma test basin data: [docs/dmip2.md](docs/dmip2.md).
+Oklahoma test basin data, and `rffm-maps dmip2 project` turns them into a
+map-preparation project per basin: [docs/dmip2.md](docs/dmip2.md#a-project-per-basin).
 
 ## Getting started
 

@@ -1,0 +1,107 @@
+"""rffm-maps dmip2 project: a map-preparation project for one DMIP2 basin."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from rffm_data_pipeline.dmip2 import project as dp
+from rffm_data_pipeline.dmip2.usgs import GAUGES
+from rffm_data_pipeline.forcing.series import read_rows
+
+
+def test_gauge_tables_are_consistent():
+    assert set(dp.GAUGE_LONLAT) == set(GAUGES) == set(dp.GAUGE_AREA_KM2)
+    for parent, inner in dp.INTERIOR.items():
+        assert parent in GAUGES and parent not in inner
+        assert all(g in GAUGES and dp.GAUGE_AREA_KM2[g] < dp.GAUGE_AREA_KM2[parent] for g in inner)
+
+
+def test_utm_zone_and_worldcover_tiles():
+    assert dp.utm_epsg(-94.84) == "EPSG:26915" and dp.utm_epsg(-96.24) == "EPSG:26914"
+    with pytest.raises(dp.ProjectError):
+        dp.utm_epsg(4.4)
+    assert dp.worldcover_tiles(-94.9, 35.7, -94.3, 36.2) == ["N33W096", "N36W096"]
+    assert dp.worldcover_tiles(-96.9, 33.9, -96.1, 34.5) == ["N33W099"]
+
+
+def test_series_may_be_gzipped(tmp_path):
+    path = tmp_path / "q.csv.gz"
+    with gzip.open(path, "wt") as fh:
+        fh.write("time,eldo2\n1995-10-01T01:00,1.5\n")
+    assert read_rows(path) == (["time", "eldo2"], [["1995-10-01T01:00", "1.5"]])
+
+
+def _tif(gdal, path: Path, data: np.ndarray, west: float, north: float, step: float, dtype):
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), data.shape[1], data.shape[0], 1, dtype)
+    ds.SetGeoTransform((west, step, 0, north, 0, -step))
+    ds.SetProjection('GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",'
+                     '6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",'
+                     '0.0174532925199433],AUTHORITY["EPSG","4269"]]')  # fmt: skip
+    ds.GetRasterBand(1).WriteArray(data)
+    ds = None
+
+
+@pytest.mark.qgis
+@pytest.mark.skipif(shutil.which("qgis_process") is None, reason="needs qgis_process")
+def test_project_of_a_basin(tmp_path):
+    from osgeo import gdal
+
+    from rffm_data_pipeline.dmip2.precip import write_stations
+    from rffm_data_pipeline.maps.config import ProjectConfig
+    from rffm_data_pipeline.status import project_status
+
+    # forcing of a 6 x 4 block of HRAP cells around the Baron Fork (eldo2)
+    forcing = tmp_path / "forcing"
+    forcing.mkdir()
+    hx, hy = np.meshgrid(np.arange(628, 634), np.arange(344, 348))
+    write_stations(forcing / "stations_hrap.geojson", hx.ravel(), hy.ravel())
+    ids = [f"h{x}_{y}" for x, y in zip(hx.ravel(), hy.ravel(), strict=True)]
+    rows = ["time," + ",".join(ids)]
+    rows += [f"1995-10-01T{h:02d}:00," + ",".join(["0.5"] * len(ids)) for h in range(1, 24)]
+    rows += ["1995-10-02T00:00," + ",".join(["0.5"] * len(ids))]
+    for name in ("precip_hrap.csv", "temperature_hrap.csv"):
+        (forcing / name).write_text("\n".join(rows) + "\n")
+    window = {"x0": 628, "y0": 344, "x1": 633, "y1": 347, "cells": 24}
+    (forcing / "aorc.json").write_text(json.dumps(
+        {"window": window, "start": "1995-10-01T01:00", "end": "1995-10-02T00:00"}))  # fmt: skip
+    q = tmp_path / "q.csv"
+    q.write_text("time,eldo2,dutch\n" + "".join(r.split(",")[0] + ",3,1\n" for r in rows[1:]))
+
+    # a DEM falling to the west, WorldCover forest and grass, STATSGO silt loam
+    dem, lc = tmp_path / "dem", tmp_path / "lc"
+    dem.mkdir(), lc.mkdir()
+    n = 600  # 1/600° cells over 35.5-36.5 N, 95-94 W
+    cols = np.arange(n)[None, :].repeat(n, axis=0)
+    _tif(gdal, dem / "USGS_1_n37w095.tif", 200.0 + cols * 0.5, -95.0, 36.5, 1 / n,
+         gdal.GDT_Float32)  # fmt: skip
+    classes = np.where(cols < n // 2, 10, 30).astype(np.uint8)
+    _tif(gdal, lc / "ESA_WorldCover_10m_2021_v200_N36W096_Map.tif", classes, -95.0, 36.5,
+         1 / n, gdal.GDT_Byte)  # fmt: skip
+    soil = tmp_path / "stxt.asc"
+    soil.write_text("ncols 30\nnrows 20\nxllcorner 615\nyllcorner 335\ncellsize 1\n"
+                    "NODATA_value -1\n" + ("4 " * 30 + "\n") * 20)  # fmt: skip
+
+    out = tmp_path / "eldo2"
+    r = dp.build_project("eldo2", out, forcing, q, dem, lc, soil, cell=500.0)
+    assert r["crs"] == "EPSG:26915" and r["interior_gauges"] == ["dutch", "peach"]
+    assert set(r["landuse_cells"]) == {4, 10}
+    for f in ("elevation", "landuse", "soil"):
+        assert (out / "data" / f"{f}.asc").exists() and (out / "data" / f"{f}.prj").exists()
+    cfg = ProjectConfig.load(out)
+    assert cfg.crs == "EPSG:26915" and set(cfg.stations) == {"p", "e", "t"}
+    toml = (out / "maps.toml").read_text()
+    assert 'name = "dutch"' in toml and "area_km2 = 105" in toml
+    assert 'name = "peach"' not in toml  # no discharge column for it
+    assert "[package.gauges.dutch]" in toml
+    assert 'start = "1995-10-01T00:00"' in toml and 'end = "1995-10-01T23:00"' in toml
+    status = project_status(out)
+    errors = [p for p in status["problems"] if p["level"] == "error"]
+    assert not [e for e in errors if e["section"] in ("stations", "grids", "project")], errors
+    with pytest.raises(dp.ProjectError, match="not empty"):
+        dp.build_project("eldo2", out, forcing, q, dem, lc, soil, cell=500.0)

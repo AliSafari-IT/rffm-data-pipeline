@@ -182,6 +182,48 @@ and radar-based, made for calibrating the National Water Model) from the DMIP2 A
 multisensor grids, so simulations will not reproduce the thesis numbers exactly;
 basins, gauges and periods are the same.
 
+## A project per basin
+
+`rffm-maps dmip2 project` puts the public data of one parent basin together as a
+map-preparation project, so the usual chain runs on it unchanged:
+
+```bash
+F=dmip2-data/forcing/eldo2                                   # rffm-maps dmip2 aorc --boundary ...
+rffm-maps dmip2 dem -o dmip2-data/dem --forcing $F          # 3DEP tiles over the basin's HRAP cells
+rffm-maps dmip2 landcover -o dmip2-data/landcover --forcing $F   # ESA WorldCover 2021 tiles
+rffm-maps dmip2 download dmip2-data/raw --group soil         # STATSGO stxt.asc (weather.gov)
+rffm-maps dmip2 project eldo2 -o projects/eldo2 --forcing $F \
+    --discharge dmip2-data/series/q.csv.gz --dem dmip2-data/dem \
+    --landcover dmip2-data/landcover --soil dmip2-data/raw/soil/stxt.asc
+rffm-maps prepare projects/eldo2 && rffm-maps forcing projects/eldo2
+rffm-maps status projects/eldo2 && rffm-maps package projects/eldo2 -o runs/eldo2
+```
+
+| Project file | From |
+|---|---|
+| `data/elevation.asc` | 3DEP 1" DEM, block mean on a `--cell` (default 100 m) grid in NAD83 / UTM of the outlet (zone 15, Blue River zone 14), over the basin's HRAP cells plus a margin |
+| `data/landuse.asc` | WorldCover 2021, most common class per cell, as IGBP classes: tree cover → 4 deciduous broadleaf forest (the Ozark oak-hickory forest), grassland and pasture → 10, cropland → 12, built-up → 13, water → 17, wetland → 11, bare → 16 (`WORLDCOVER_TO_IGBP`) |
+| `data/soil.asc` | STATSGO texture of the HRAP cell each model cell lies in (`rffm-maps dmip2 soil`) |
+| `stations/hrap_cells.geojson` | the HRAP cells of `dmip2 aorc`, in HRAP metres with their `crs`, projected by `prepare` |
+| `stations/gauges.geojson` | interior gauges inside the grid (NWIS site coordinates), where links end |
+| `series/` | AORC precipitation and temperature, USGS discharge, copied as they are (`.gz` is read directly) |
+| `maps.toml` | outlet at the NWIS site, streams from 1 km², subbasins from 10 km², hourly steps over the whole AORC period, PET from temperature (Oudin), one `[[forcing.discharge]]` per gauge with a series (interior ones with their DMIP2 `area_km2`), `[package.gauges]` locations |
+| `project.json` | grid, CRS, tiles used, land-use and soil class counts |
+
+Interior gauges per basin (`INTERIOR`): talo2 wtto2, sloa4, savoy, elmsp, caves,
+knso2, sprin, wsilo; eldo2 dutch, peach; tifm7 powel, lanag; bluo2 connr.
+
+**Results (December 2026, 100 m cells, 1995-10 to 2006-09).** The catchments
+delineated from the 3DEP DEM at the NWIS outlets: talo2 2 464 km² (DMIP2 2 484), eldo2
+808 (795), tifm7 2 204 (2 258), bluo2 1 237 (1 233), with 143, 48, 133 and 72
+subbasins. Water balance over the period with Q: Q/P 0.28 talo2, 0.29 eldo2, 0.24
+tifm7, 0.19 bluo2. `rffm-maps status` warns that the forcing window is not inside the
+common period of all series, because of the interior gauges that start late (above),
+and about `flatline` precipitation: AORC holds about 14 runs of 24 equal hourly values
+(0.1-0.4 mm) per cell over the 11 years, light days spread evenly over the day; they
+are flagged, not removed. AORC temperature misses one day (1996-05-12) in most cells;
+`nearest` fills it.
+
 ## Python
 
 ```python
