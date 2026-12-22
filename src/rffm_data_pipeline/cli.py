@@ -382,6 +382,7 @@ def _dmip2_project(args: argparse.Namespace) -> int:
         start=args.start,
         end=args.end,
         force=args.force,
+        pet=args.pet,
     )
     g = r["grid"]
     print(f"project {r['gauge']} written to {args.output}")
@@ -477,6 +478,12 @@ def _dmip2_parser(sub) -> None:
     s.add_argument("--soil", required=True, help="DMIP2 STATSGO texture grid stxt.asc(.gz)")
     s.add_argument("--cell", type=float, default=100.0, help="cell size, m (default 100)")
     s.add_argument("--crs", help="model CRS (default: NAD83 / UTM zone of the outlet)")
+    s.add_argument(
+        "--pet",
+        choices=("fws", "oudin"),
+        default="fws",
+        help="fws: DMIP2 monthly evaporation climatology (default); oudin: from temperature",
+    )
     s.add_argument("--start", help="forcing window start (default: start of the series)")
     s.add_argument("--end", help="start of the last forcing step (default: end of series)")
     s.add_argument("--force", action="store_true", help="write into a non-empty folder")

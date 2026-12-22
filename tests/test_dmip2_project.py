@@ -37,6 +37,16 @@ def test_series_may_be_gzipped(tmp_path):
     assert read_rows(path) == (["time", "eldo2"], [["1995-10-01T01:00", "1.5"]])
 
 
+def test_fws_evaporation(tmp_path):
+    assert set(dp.INTERIOR) == set(dp.FWS_MM_DAY)
+    path = tmp_path / "pet.csv"
+    dp.write_fws_pet(path, "eldo2", "1995-12-31T00:00", "1996-01-01T23:00")
+    assert read_rows(path) == (["date", "fws"], [["1995-12-31", "0.92"], ["1996-01-01", "0.87"]])
+    dp.write_fws_pet(path, "talo2", "2001-01-01", "2001-12-31T23:00")
+    total = sum(float(v) for _, v in read_rows(path)[1])
+    assert total == pytest.approx(1066, abs=1)  # the paper gives about 1050 mm/yr
+
+
 def _tif(gdal, path: Path, data: np.ndarray, west: float, north: float, step: float, dtype):
     ds = gdal.GetDriverByName("GTiff").Create(str(path), data.shape[1], data.shape[0], 1, dtype)
     ds.SetGeoTransform((west, step, 0, north, 0, -step))
@@ -100,8 +110,16 @@ def test_project_of_a_basin(tmp_path):
     assert 'name = "peach"' not in toml  # no discharge column for it
     assert "[package.gauges.dutch]" in toml
     assert 'start = "1995-10-01T00:00"' in toml and 'end = "1995-10-01T23:00"' in toml
+    assert r["pet"] == "fws" and cfg.stations["e"].name == "pet.geojson"
+    assert 'series = "series/pet.csv"' in toml and "oudin" not in toml
     status = project_status(out)
     errors = [p for p in status["problems"] if p["level"] == "error"]
     assert not [e for e in errors if e["section"] in ("stations", "grids", "project")], errors
     with pytest.raises(dp.ProjectError, match="not empty"):
         dp.build_project("eldo2", out, forcing, q, dem, lc, soil, cell=500.0)
+    other = tmp_path / "oudin"
+    r = dp.build_project("eldo2", other, forcing, q, dem, lc, soil, cell=500.0, pet="oudin")
+    assert r["pet"] == "oudin" and 'method = "oudin"' in (other / "maps.toml").read_text()
+    assert not (other / "stations" / "pet.geojson").exists()
+    with pytest.raises(dp.ProjectError, match="oudin"):
+        dp.build_project("savoy", tmp_path / "x", forcing, q, dem, lc, soil)

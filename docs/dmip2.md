@@ -206,9 +206,24 @@ rffm-maps status projects/eldo2 && rffm-maps package projects/eldo2 -o runs/eldo
 | `data/soil.asc` | STATSGO texture of the HRAP cell each model cell lies in (`rffm-maps dmip2 soil`) |
 | `stations/hrap_cells.geojson` | the HRAP cells of `dmip2 aorc`, in HRAP metres with their `crs`, projected by `prepare` |
 | `stations/gauges.geojson` | interior gauges inside the grid (NWIS site coordinates), where links end |
-| `series/` | AORC precipitation and temperature, USGS discharge, copied as they are (`.gz` is read directly) |
-| `maps.toml` | outlet at the NWIS site, streams from 1 km², subbasins from 10 km², hourly steps over the whole AORC period, PET from temperature (Oudin), one `[[forcing.discharge]]` per gauge with a series (interior ones with their DMIP2 `area_km2`), `[package.gauges]` locations |
+| `stations/pet.geojson` | one PET station for the basin (not with `--pet oudin`) |
+| `series/` | AORC precipitation and temperature, USGS discharge, copied as they are (`.gz` is read directly); `pet.csv`, below |
+| `maps.toml` | outlet at the NWIS site, streams from 1 km², subbasins from 10 km², hourly steps over the whole AORC period, PET, one `[[forcing.discharge]]` per gauge with a series (interior ones with their DMIP2 `area_km2`), `[package.gauges]` locations |
 | `project.json` | grid, CRS, tiles used, land-use and soil class counts |
+
+**PET.** The default `--pet fws` is the free water surface evaporation of DMIP2 itself:
+twelve mean monthly values per basin, still online on the
+[DMIP2 evaporation page](https://www.weather.gov/owp/oh_hrl_dmip_2_evap) and kept in
+`FWS_MM_DAY`. The WetSpa parameters published for these basins were calibrated with it, so
+runs with those parameters need it. Each day gets the mean of its month. sloa4 has no
+values of its own and uses those of wtto2, just downstream. `--pet oudin` computes PET from
+the AORC temperature instead, which follows the weather of each day but is a different
+quantity:
+
+| mm/yr | talo2 | sloa4 | eldo2 | tifm7 | bluo2 |
+|---|---|---|---|---|---|
+| `fws` | 1 066 | 1 046 | 1 085 | 1 066 | 1 345 |
+| `oudin` | 951 | 951 | 953 | 921 | 1 061 |
 
 Interior gauges per basin (`INTERIOR`): talo2 wtto2, sloa4, savoy, elmsp, caves,
 knso2, sprin, wsilo; eldo2 dutch, peach; tifm7 powel, lanag; bluo2 connr.
