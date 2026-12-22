@@ -114,14 +114,14 @@ verification 2002-10-01 to 2006-09-30. All times in GMT, hourly.
 
 | Dataset | Source (DMIP2 data page) | Resolution | Period | Licence / access | Status |
 |---|---|---|---|---|---|
-| Precipitation | Multisensor (NEXRAD + gauge) grids from the ABRFC, hourly `xmrg` files in quarterly tar archives | HRAP grid (~4 km), hourly | 1996-01 to 2006-09 | US Government work, public | **link dead**; thesis copy. Reader done (`rffm-maps dmip2 precip`); gridded forcing in the model is rffm-wetspa#7 |
-| PET | DMIP 1 monthly free-water-surface evaporation climatology, or NARR reanalysis | monthly / ~32 km | climatology / 1979– | Public | **listed** |
-| Energy forcing (T, radiation, wind) | DMIP2 energy forcing data (NARR-based) | ~hourly, gridded | 1996–2006 | Public | **listed**; only needed for snow or temperature-based PET |
+| Precipitation | Multisensor (NEXRAD + gauge) grids from the ABRFC, hourly `xmrg` files in quarterly tar archives | HRAP grid (~4 km), hourly | 1996-01 to 2006-09 | US Government work, public | **link dead**, thesis copy lost. **Replaced by AORC v1.1** (hourly, 1 km, averaged onto the HRAP cells; precipitation and temperature), `rffm-maps dmip2 aorc`, done for talo2, eldo2, tifm7, bluo2. Reader for the original files kept (`rffm-maps dmip2 precip`); gridded forcing in the model is rffm-wetspa#7 |
+| PET | DMIP 1 monthly free-water-surface evaporation climatology, or NARR reanalysis | monthly / ~32 km | climatology / 1979– | Public | **listed**. Computed instead from the AORC temperature (Oudin), `[forcing.pet] method` |
+| Energy forcing (T, radiation, wind) | DMIP2 energy forcing data (NARR-based) | ~hourly, gridded | 1996–2006 | Public | **listed**; AORC temperature is used instead |
 | Discharge | DMIP2 hourly USGS streamflow, text files (m³/s) | hourly, instantaneous | 1995-10 to 2006-09 | Public | **downloads** (6 gauges, 1995-10 to 2002-09), `rffm-maps dmip2 streamflow`. USGS instantaneous values for the DMIP2 outlets start on 1990-10-01 (`rffm-maps dmip2 usgs`), covering the whole DMIP2 period |
-| DEM | DMIP2 DEM, plus flow directions and filled DEMs | 30 m (USGS NED) | static | Public | **link dead** (HTTP 404); thesis copy |
-| Basin boundaries | DMIP2 basin boundary files | vector | static | Public | **link dead** (HTTP 404); used to check our delineation |
+| DEM | DMIP2 DEM, plus flow directions and filled DEMs | 30 m (USGS NED) | static | Public | **link dead** (HTTP 404). **Replaced by USGS 3DEP 1"** (`rffm-maps dmip2 dem`), averaged to 100 m in NAD83 / UTM by `rffm-maps dmip2 project` |
+| Basin boundaries | DMIP2 basin boundary files | vector | static | Public | **link dead** (HTTP 404). USGS NLDI basins instead (`rffm-maps dmip2 boundary`); the delineation from the 3DEP DEM agrees with the DMIP2 areas within 3 % (see [dmip2.md](dmip2.md#a-project-per-basin)) |
 | Soils | SSURGO and STATSGO (the soil moisture experiment uses STATSGO) | 1:24,000 / 1:250,000 | static | Public (USDA NRCS) | STATSGO on the HRAP grid **downloads**, `rffm-maps dmip2 soil` (codes 1-12 = WetSpa classes); the 1 km layers' links are dead |
-| Vegetation / land cover | DMIP2 vegetation data (UMD 1 km classes) | 1 km | static | Public | **listed**. Needs a class mapping to the WetSpa land-use table; NLCD 30 m is an alternative |
+| Vegetation / land cover | DMIP2 vegetation data (UMD 1 km classes) | 1 km | static | Public | **link gone** from the data page. **ESA WorldCover 2021** (10 m) instead, mapped to the IGBP classes of the WetSpa table (`rffm-maps dmip2 landcover`, `project`); NLCD is not reachable from the build containers |
 | Channel cross-sections | DMIP2 cross-section and flow measurement data | points | various | Public | **listed**; the first hydraulic data we have |
 | Unit hydrographs | DMIP2 NWS unit hydrographs | per basin | static | Public | **listed**; reference for comparison only |
 

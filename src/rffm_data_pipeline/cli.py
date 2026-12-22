@@ -328,26 +328,68 @@ def _dmip2_boundary(args: argparse.Namespace) -> int:
     return 0
 
 
-def _dmip2_dem(args: argparse.Namespace) -> int:
-    from .dmip2.dem import download_tiles
+def _dmip2_bbox(args: argparse.Namespace) -> tuple[float, float, float, float]:
     from .dmip2.precip import BASIN_BOXES
 
+    if getattr(args, "forcing", None):
+        from .dmip2.project import forcing_bbox
+
+        return forcing_bbox(args.forcing)
     if args.boundary:
         from .dmip2.basins import bounds, read_boundary
 
-        bbox = bounds(read_boundary(args.boundary))
-    elif args.bbox:
-        bbox = _parse_numbers(args.bbox)
-    elif args.basin:
-        bbox = BASIN_BOXES[args.basin.lower()]
-    else:
-        raise ValueError("give --basin, --bbox or --boundary")
-    report = download_tiles(args.folder, bbox, force=args.force)
+        return bounds(read_boundary(args.boundary))
+    if args.bbox:
+        return _parse_numbers(args.bbox)
+    if args.basin:
+        return BASIN_BOXES[args.basin.lower()]
+    raise ValueError("give --basin, --bbox, --boundary or --forcing")
+
+
+def _print_tiles(report: dict) -> int:
     failed = 0
     for t in report["tiles"]:
         print(f"  {t['result']:<12} {t['tile']}")
         failed += t["result"] not in ("downloaded", "kept")
     return 1 if failed else 0
+
+
+def _dmip2_dem(args: argparse.Namespace) -> int:
+    from .dmip2.dem import download_tiles
+
+    return _print_tiles(download_tiles(args.folder, _dmip2_bbox(args), force=args.force))
+
+
+def _dmip2_landcover(args: argparse.Namespace) -> int:
+    from .dmip2.project import download_worldcover
+
+    return _print_tiles(download_worldcover(args.folder, _dmip2_bbox(args), force=args.force))
+
+
+def _dmip2_project(args: argparse.Namespace) -> int:
+    from .dmip2.project import build_project
+
+    r = build_project(
+        args.gauge,
+        args.output,
+        forcing_dir=args.forcing,
+        discharge=args.discharge,
+        dem_dir=args.dem,
+        landcover_dir=args.landcover,
+        soil=args.soil,
+        cell=args.cell,
+        crs=args.crs,
+        start=args.start,
+        end=args.end,
+        force=args.force,
+    )
+    g = r["grid"]
+    print(f"project {r['gauge']} written to {args.output}")
+    print(f"  grid {g['ncols']} x {g['nrows']} cells of {r['cell_m']:g} m, {r['crs']}")
+    print(f"  {r['hrap_cells']} HRAP cells; interior gauges: {', '.join(r['interior_gauges'])}")
+    print(f"  forcing {r['forcing_window'][0]} to {r['forcing_window'][1]}")
+    print(f"next: rffm-maps prepare {args.output} && rffm-maps forcing {args.output}")
+    return 0
 
 
 def _add_window(s: argparse.ArgumentParser, boundary: bool = True) -> None:
@@ -411,14 +453,34 @@ def _dmip2_parser(sub) -> None:
     s.add_argument("-o", "--folder", required=True)
     s.set_defaults(func=_dmip2_boundary)
 
-    s = dsub.add_parser("dem", help="download USGS 3DEP 1 arc-second DEM tiles")
-    s.add_argument("-o", "--folder", required=True)
-    g = s.add_mutually_exclusive_group()
-    g.add_argument("--basin", help="illinois or blue")
-    g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max (degrees)")
-    g.add_argument("--boundary", help="basin polygon (GeoJSON)")
-    s.add_argument("--force", action="store_true")
-    s.set_defaults(func=_dmip2_dem)
+    for name, func, what in (
+        ("dem", _dmip2_dem, "download USGS 3DEP 1 arc-second DEM tiles"),
+        ("landcover", _dmip2_landcover, "download ESA WorldCover 2021 tiles (10 m)"),
+    ):
+        s = dsub.add_parser(name, help=what)
+        s.add_argument("-o", "--folder", required=True)
+        g = s.add_mutually_exclusive_group()
+        g.add_argument("--basin", help="illinois or blue")
+        g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max (degrees)")
+        g.add_argument("--boundary", help="basin polygon (GeoJSON)")
+        g.add_argument("--forcing", help="folder of rffm-maps dmip2 aorc (its HRAP cells)")
+        s.add_argument("--force", action="store_true")
+        s.set_defaults(func=func)
+
+    s = dsub.add_parser("project", help="map-preparation project of one DMIP2 parent basin")
+    s.add_argument("gauge", help="talo2, eldo2, tifm7, bluo2 (or sloa4, wtto2)")
+    s.add_argument("-o", "--output", required=True, help="project folder to write")
+    s.add_argument("--forcing", required=True, help="folder of rffm-maps dmip2 aorc")
+    s.add_argument("--discharge", required=True, help="q.csv(.gz) of rffm-maps dmip2 usgs")
+    s.add_argument("--dem", required=True, help="folder of 3DEP tiles (rffm-maps dmip2 dem)")
+    s.add_argument("--landcover", required=True, help="folder of WorldCover tiles")
+    s.add_argument("--soil", required=True, help="DMIP2 STATSGO texture grid stxt.asc(.gz)")
+    s.add_argument("--cell", type=float, default=100.0, help="cell size, m (default 100)")
+    s.add_argument("--crs", help="model CRS (default: NAD83 / UTM zone of the outlet)")
+    s.add_argument("--start", help="forcing window start (default: start of the series)")
+    s.add_argument("--end", help="start of the last forcing step (default: end of series)")
+    s.add_argument("--force", action="store_true", help="write into a non-empty folder")
+    s.set_defaults(func=_dmip2_project)
 
     s = dsub.add_parser("soil", help="STATSGO texture grid to WetSpa soil classes")
     s.add_argument("grid", help="texture grid on the HRAP grid (.asc or .asc.gz), e.g. stxtclip")

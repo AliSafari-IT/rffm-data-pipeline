@@ -66,7 +66,10 @@ def _delimiter(header: str) -> str | None:
 
 def read_rows(path: Path, whitespace: bool = False) -> tuple[list[str], list[list[str]]]:
     """Header names (as written) and rows of a delimited text file; ``#`` lines skipped."""
-    with open(path, encoding="utf-8-sig") as fh:
+    import gzip
+
+    opener = gzip.open if Path(path).suffix.lower() == ".gz" else open
+    with opener(path, "rt", encoding="utf-8-sig") as fh:
         lines = [ln.rstrip("\r\n") for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
     if not lines:
         raise SeriesError(f"{path}: empty")
