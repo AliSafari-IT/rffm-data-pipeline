@@ -99,8 +99,71 @@ def project_status(project: str | Path) -> dict[str, Any]:
         for s in out["stations"]:
             if not s["present"]:
                 problems.add("error", "stations", f"station layer {s['key']}: no file {s['path']}")
+            else:
+                s.update(_station_position(s, cfg, raw, problems))
     out["forcing"], out["period"] = _forcing(raw, root, problems)
     return _finish(out)
+
+
+def _station_position(s: dict, cfg, raw: dict, problems: _Problems) -> dict[str, Any]:
+    """Whether a station layer's points lie on or near the elevation grid.
+
+    Stations may lie outside the catchment, but a layer none of whose points lies within
+    one grid width of the grid is almost always in another CRS than the grid: its Thiessen
+    or IDW weights would be meaningless. A GeoJSON ``crs`` member that names another CRS is
+    projected by ``prepare``; the forcing stage (IDW) reads coordinates as they are.
+    """
+    from .forcing.stations import StationError, _records
+    from .maps.check import read_layer_header
+
+    path = cfg.stations[s["key"]]
+    _, lat, _ = read_layer_header("elevation", cfg.elevation)
+    declared = None
+    if path.suffix.lower() in (".geojson", ".json"):
+        try:
+            crs = json.loads(path.read_text(encoding="utf-8")).get("crs")
+        except (OSError, ValueError):
+            crs = None
+        if isinstance(crs, dict):
+            declared = (crs.get("properties") or {}).get("name")
+    try:
+        points = [(x, y) for _, x, y in _records(path)]
+    except (StationError, RuntimeError, OSError, ValueError, KeyError) as exc:
+        return {"points": None, "near_grid": None, "note": f"not checked: {exc}"}
+    info: dict[str, Any] = {"points": len(points), "near_grid": None}
+    if declared and _epsg(declared) != _epsg(cfg.crs):
+        info["declared_crs"] = declared
+        forcing = raw.get("forcing", {})
+        if any(isinstance(v, dict) and "idw" in v for v in forcing.values()):
+            problems.add(
+                "warning",
+                "stations",
+                f"station layer {s['key']} is in its own CRS ({declared}): prepare projects "
+                "it, but IDW in the forcing stage needs it in [project] crs",
+            )
+        return info
+    if lat is None or not points:
+        return info
+    x0, x1, y0, y1 = lat.extent()
+    pad = max(x1 - x0, y1 - y0)
+    near = sum(1 for x, y in points if x0 - pad <= x <= x1 + pad and y0 - pad <= y <= y1 + pad)
+    info["near_grid"] = near
+    if near == 0:
+        problems.add(
+            "error",
+            "stations",
+            f"station layer {s['key']}: none of its {len(points)} points lies on or near the "
+            f"elevation grid (x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f}); is it in another "
+            "CRS than [project] crs? Project it, or give a GeoJSON a 'crs' member",
+        )
+    return info
+
+
+def _epsg(name: object) -> str:
+    """'EPSG:<n>' for the usual spellings (EPSG:n, urn:ogc:def:crs:EPSG::n, .../EPSG/0/n)."""
+    text = str(name or "").strip()
+    m = re.search(r"EPSG[:/]+(?:[\d.]*[:/])?(\d+)$", text, re.IGNORECASE)
+    return f"EPSG:{m.group(1)}" if m else text.upper()
 
 
 def _finish(out: dict[str, Any]) -> dict[str, Any]:

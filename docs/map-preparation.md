@@ -25,7 +25,11 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
 A project is a folder with the base maps, station layers and a `maps.toml`
 (see [examples/synthetic/maps.toml](../examples/synthetic/maps.toml)). The elevation grid
 sets the model grid: its extent, cell size and CRS (`[project] crs`). Station layers may be
-any OGR format (Shapefile, GeoPackage, GeoJSON).
+any OGR format (Shapefile, GeoPackage, GeoJSON). A layer that declares another CRS (a
+Shapefile's `.prj`, a GeoPackage's CRS, a GeoJSON `crs` member) is projected onto the
+model grid for the Thiessen grids and gauges; a GeoJSON without a `crs` member is taken to
+be in `[project] crs` already. The forcing stage (IDW) reads coordinates as they are, so
+keep IDW station layers in `[project] crs`.
 
 **Alignment.** Land-use and soil maps on the elevation grid are used as they are. A map on
 another grid (any GDAL raster: other cell size, extent or CRS) is resampled onto it with
@@ -74,7 +78,11 @@ It reports:
 - **project**: the manifest; no `crs`, or a `crs` that is not an EPSG code, is an error.
 - **grids**: elevation, land use, soil (and a user flow direction or subbasin raster):
   present, aligned with the elevation grid, NODATA holes in the catchment (the
-  [grid check](#grid-check) below); and each station layer present.
+  [grid check](#grid-check) below); and each station layer present and on or near the
+  grid: a layer none of whose points lies within one grid width of the elevation grid is
+  an error, as it is almost always in another CRS (lon/lat or HRAP metres on a UTM grid).
+  A layer that declares its own CRS is projected by `prepare`; with IDW configured that
+  is a warning.
 - **forcing**: per table (P, PET, T) the series present, QC passed (no QC warning or
   suspect value), step values missing and filled, and gaps left; per gauge (Q) missing
   steps and the water balance (P, Q, Q/P over the period, see [forcing](forcing.md)).

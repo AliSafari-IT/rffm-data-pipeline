@@ -101,7 +101,7 @@ def run_terrain(cfg: ProjectConfig, qgis: QgisProcess, work: Path) -> TerrainMap
         notes.append(f"catchment of outlet cell {outlet_cell}: {int(valid.sum())} cells")
 
     streams, order = stream_network(net, acc, valid, opts.stream_threshold)
-    gauges = vector_points(opts.gauges, None) if opts.gauges is not None else None
+    gauges = vector_points(opts.gauges, None, cfg.crs) if opts.gauges is not None else None
     links, subcatchments, n_breaks = link_maps(
         net, acc, valid, lat, opts.link_threshold, gauges, opts.outlet_snap
     )
@@ -113,7 +113,7 @@ def run_terrain(cfg: ProjectConfig, qgis: QgisProcess, work: Path) -> TerrainMap
 
     thiessen = {}
     for key, path in cfg.stations.items():
-        points = vector_points(path, opts.station_id_field)
+        points = vector_points(path, opts.station_id_field, cfg.crs)
         if not points:
             raise ValueError(f"{path}: no station points")
         thiessen[key] = thiessen_grid(qgis, points, lat, valid, work, key)

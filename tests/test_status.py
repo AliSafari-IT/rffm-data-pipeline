@@ -202,3 +202,39 @@ def test_raw_period_in_forcing_json(basin, tmp_path):
     assert p["raw_period"] == ["2001-01-01T00:00", "2001-02-01T00:00"]
     assert report["tables"]["Q.txt"]["raw_period"][0] == "2001-01-01T00:00"
     assert np.isfinite(p["total"])
+
+
+def _move_stations(path: Path, dx: float, dy: float, crs: str | None = None) -> None:
+    layer = json.loads(path.read_text())
+    for f in layer["features"]:
+        x, y = f["geometry"]["coordinates"][:2]
+        f["geometry"]["coordinates"] = [x + dx, y + dy]
+    if crs:
+        layer["crs"] = {"type": "name", "properties": {"name": crs}}
+    path.write_text(json.dumps(layer))
+
+
+def test_station_layer_in_another_crs_is_an_error(basin):
+    status = project_status(basin)
+    p = next(s for s in status["stations"] if s["key"] == "p")
+    assert p["points"] == 3 and p["near_grid"] == 3
+    # lon/lat (or HRAP metres) coordinates against a UTM grid: nowhere near it
+    _move_stations(basin / "stations" / "precip.geojson", -500000.0, -4500000.0)
+    status = project_status(basin)
+    assert status["status"] == "not_ready"
+    p = next(s for s in status["stations"] if s["key"] == "p")
+    assert p["near_grid"] == 0
+    assert any("station layer p: none of its 3 points" in e for e in _errors(status))
+
+
+def test_station_layer_declaring_its_crs(basin):
+    _move_stations(basin / "stations" / "precip.geojson", -500000.0, -4500000.0, "EPSG:4326")
+    status = project_status(basin)
+    p = next(s for s in status["stations"] if s["key"] == "p")
+    assert p["declared_crs"] == "EPSG:4326" and p["near_grid"] is None
+    assert not any("station layer p" in e for e in _errors(status))
+    assert not any("station layer p" in w for w in _warnings(status))
+    idw = "[forcing.precipitation.idw]\n\n[forcing.precipitation]"
+    _edit(basin, "[forcing.precipitation]", idw)
+    status = project_status(basin)
+    assert any("IDW in the forcing stage" in w for w in _warnings(status))
