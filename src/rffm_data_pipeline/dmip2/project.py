@@ -8,7 +8,8 @@
 * ``data/landuse.asc``: ESA WorldCover 2021 (10 m, ``rffm-maps dmip2 landcover``), the most
   common class per model cell, as IGBP classes of the WetSpa land-use table;
 * ``data/soil.asc``: the DMIP2 STATSGO texture grid (``stxt``) as WetSpa soil classes,
-  the class of the HRAP cell each model cell lies in;
+  the class of the HRAP cell each model cell lies in, or the texture of the SSURGO map unit
+  when ``soil`` is a folder of ``rffm-maps dmip2 ssurgo``;
 * ``stations/hrap_cells.geojson``: the HRAP cells of ``rffm-maps dmip2 aorc``, with their
   CRS, so ``prepare`` projects them; ``stations/gauges.geojson``: the interior gauges;
 * ``series/``: the AORC precipitation and temperature and the USGS discharge;
@@ -194,11 +195,13 @@ def build_project(
     margin_cells: int = 1,
     force: bool = False,
     pet: str = "fws",
+    soil_depth: float | None = None,
 ) -> dict:
     """Write the project folder of a DMIP2 parent basin; see the module docstring."""
     from ..maps.elevation import warp_elevation, write_asc
     from ..maps.gdalio import _gdal
-    from .soils import convert_soil
+    from .soils import TEXTURE_NAMES, convert_soil
+    from .ssurgo import DEPTH_CM, soil_classes
 
     gdal, _ = _gdal()
     gauge = gauge.lower()
@@ -208,6 +211,9 @@ def build_project(
         raise ProjectError(f"pet must be one of {', '.join(PET_SOURCES)}, not {pet!r}")
     if pet == "fws" and gauge not in FWS_MM_DAY:
         raise ProjectError(f"DMIP2 has no evaporation climatology for {gauge}: use --pet oudin")
+    survey = Path(soil).is_dir()
+    if soil_depth is not None and not survey:
+        raise ProjectError("a soil depth needs an SSURGO folder (rffm-maps dmip2 ssurgo)")
     out = Path(output)
     if out.exists() and any(out.iterdir()) and not force:
         raise ProjectError(f"{out} is not empty (use --force to replace its files)")
@@ -239,6 +245,7 @@ def build_project(
     write_asc(dem, out / "data" / "elevation.asc", decimals=2)
     gt, nx, ny = dem.GetGeoTransform(), dem.RasterXSize, dem.RasterYSize
     grid_bounds = (gt[0], gt[3] + gt[5] * ny, gt[0] + gt[1] * nx, gt[3])
+    dem_projection = dem.GetProjection()
     dem = None
     on_grid = dict(
         dstSRS=crs, outputBounds=grid_bounds, xRes=cell, yRes=cell, format="MEM"
@@ -265,17 +272,33 @@ def build_project(
     values, counts = np.unique(igbp[igbp > 0], return_counts=True)
     lu_counts = {int(k): int(v) for k, v in zip(values, counts, strict=True)}
 
-    # soil: STATSGO texture on the HRAP grid, the HRAP cell each model cell lies in
-    w = aorc["window"]
-    pad = 2 + margin_cells
-    window = (w["x0"] - pad, w["y0"] - pad, w["x1"] + 1 + pad, w["y1"] + 1 + pad)
-    hrap_soil = out / "data" / "soil_hrap.asc"
-    soil_report = convert_soil(soil, hrap_soil, window)
-    so = gdal.Warp("", str(hrap_soil), resampleAlg="near", **on_grid)
-    write_asc(so, out / "data" / "soil.asc")
-    so = None
-    for p in out.joinpath("data").glob("soil_hrap.*"):
-        p.unlink()
+    # soil: SSURGO map units, or the STATSGO texture of the HRAP cell each model cell lies in
+    if survey:
+        depth = DEPTH_CM if soil_depth is None else soil_depth
+        soils, soil_report = soil_classes(soil, crs, gt, nx, ny, depth)
+        so = gdal.GetDriverByName("MEM").Create("", nx, ny, 1, gdal.GDT_Int32)
+        so.SetGeoTransform(gt)
+        so.SetProjection(dem_projection)
+        so.GetRasterBand(1).WriteArray(soils)
+        so.GetRasterBand(1).SetNoDataValue(-9999)
+        write_asc(so, out / "data" / "soil.asc")
+        so = None
+        values, counts = np.unique(soils, return_counts=True)
+        soil_report["codes"] = {
+            f"{k} {TEXTURE_NAMES[int(k)]}": int(v) for k, v in zip(values, counts, strict=True)
+        }
+    else:
+        w = aorc["window"]
+        pad = 2 + margin_cells
+        window = (w["x0"] - pad, w["y0"] - pad, w["x1"] + 1 + pad, w["y1"] + 1 + pad)
+        hrap_soil = out / "data" / "soil_hrap.asc"
+        soil_report = convert_soil(soil, hrap_soil, window)
+        so = gdal.Warp("", str(hrap_soil), resampleAlg="near", **on_grid)
+        write_asc(so, out / "data" / "soil.asc")
+        so = None
+        for p in out.joinpath("data").glob("soil_hrap.*"):
+            p.unlink()
+        soil_report = {"codes": soil_report["codes"]}
 
     # stations: the HRAP cells, with their CRS so that prepare projects them
     if not cells.get("crs") and "crs_proj4" in cells:
@@ -335,7 +358,18 @@ def build_project(
         (out / "stations" / "pet.geojson").write_text(json.dumps(station, indent=1) + "\n")
 
     toml = _maps_toml(
-        gauge, crs, cell, ox, oy, interior, series, q_columns, start, end, bool(interior)
+        gauge,
+        crs,
+        cell,
+        ox,
+        oy,
+        interior,
+        series,
+        q_columns,
+        start,
+        end,
+        bool(interior),
+        "SSURGO" if survey else "STATSGO",
     )
     (out / "maps.toml").write_text(toml)
     report = {
@@ -347,7 +381,7 @@ def build_project(
         "interior_gauges": [n for n, _, _ in interior],
         "hrap_cells": len(cells["features"]),
         "landuse_cells": lu_counts,
-        "soil": {"source": str(soil), "codes": soil_report["codes"]},
+        "soil": {"source": str(soil), **soil_report},
         "forcing_window": [start, end],
         "pet": pet,
         "dem_tiles": [t.name for t in tiles],
@@ -382,12 +416,12 @@ def _header(path: Path) -> list[str]:
         return [c.strip() for c in fh.readline().split(",")]
 
 
-def _maps_toml(gauge, crs, cell, ox, oy, interior, series, q_columns, start, end, has_gauges):
+def _maps_toml(gauge, crs, cell, ox, oy, interior, series, q_columns, start, end, has_gauges, soil):
     lines = [
         f"# DMIP2 basin {gauge}: rffm-maps dmip2 project (public data, docs/dmip2.md)",
         "[project]",
         f'name = "{gauge}"',
-        f'description = "DMIP2 {gauge}: 3DEP DEM, WorldCover 2021, STATSGO, AORC, USGS"',
+        f'description = "DMIP2 {gauge}: 3DEP DEM, WorldCover 2021, {soil}, AORC, USGS"',
         'model = "wetspa"',
         f'crs = "{crs}"',
         "dt_hours = 1",

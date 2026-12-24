@@ -397,6 +397,17 @@ def _dmip2_landcover(args: argparse.Namespace) -> int:
     return _print_tiles(download_worldcover(args.folder, _dmip2_bbox(args), force=args.force))
 
 
+def _dmip2_ssurgo(args: argparse.Namespace) -> int:
+    from .dmip2.ssurgo import download
+
+    r = download(args.folder, _dmip2_bbox(args), force=args.force)
+    print(
+        f"SSURGO {r['result']}: {r['polygons']} polygons, {r['map_units']} map units, "
+        f"{r['horizons']} soil horizons in {args.folder}"
+    )
+    return 0
+
+
 def _dmip2_project(args: argparse.Namespace) -> int:
     from .dmip2.project import build_project
 
@@ -414,6 +425,7 @@ def _dmip2_project(args: argparse.Namespace) -> int:
         end=args.end,
         force=args.force,
         pet=args.pet,
+        soil_depth=args.soil_depth,
     )
     g = r["grid"]
     print(f"project {r['gauge']} written to {args.output}")
@@ -488,6 +500,7 @@ def _dmip2_parser(sub) -> None:
     for name, func, what in (
         ("dem", _dmip2_dem, "download USGS 3DEP 1 arc-second DEM tiles"),
         ("landcover", _dmip2_landcover, "download ESA WorldCover 2021 tiles (10 m)"),
+        ("ssurgo", _dmip2_ssurgo, "download the detailed USDA soil survey (SSURGO)"),
     ):
         s = dsub.add_parser(name, help=what)
         s.add_argument("-o", "--folder", required=True)
@@ -506,7 +519,16 @@ def _dmip2_parser(sub) -> None:
     s.add_argument("--discharge", required=True, help="q.csv(.gz) of rffm-maps dmip2 usgs")
     s.add_argument("--dem", required=True, help="folder of 3DEP tiles (rffm-maps dmip2 dem)")
     s.add_argument("--landcover", required=True, help="folder of WorldCover tiles")
-    s.add_argument("--soil", required=True, help="DMIP2 STATSGO texture grid stxt.asc(.gz)")
+    s.add_argument(
+        "--soil",
+        required=True,
+        help="DMIP2 STATSGO texture grid stxt.asc(.gz), or the folder of rffm-maps dmip2 ssurgo",
+    )
+    s.add_argument(
+        "--soil-depth",
+        type=float,
+        help="SSURGO: average the texture over 0 to this depth, cm (100)",
+    )
     s.add_argument("--cell", type=float, default=100.0, help="cell size, m (default 100)")
     s.add_argument("--crs", help="model CRS (default: NAD83 / UTM zone of the outlet)")
     s.add_argument(

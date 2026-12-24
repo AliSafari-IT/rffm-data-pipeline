@@ -137,6 +137,7 @@ grid. The model grid's own CRS comes with the DEM.
 | Basin boundaries | USGS NLDI (`api.water.usgs.gov/nldi`) | `rffm-maps dmip2 boundary` |
 | DEM | USGS 3DEP 1 arc-second tiles on AWS (`prd-tnm`) | `rffm-maps dmip2 dem` |
 | Soil | DMIP2 STATSGO grids (above) | `rffm-maps dmip2 soil` |
+| Soil, detailed | USDA SSURGO, 1:24 000, Soil Data Access (`sdmdataaccess.sc.egov.usda.gov`) | `rffm-maps dmip2 ssurgo` |
 
 AWS (AORC, 3DEP) is reachable from anywhere, including the cloud build containers.
 NWIS and NLDI refuse some cloud networks; run those two from a normal connection, or
@@ -167,6 +168,33 @@ converted from ft³/s and from local time (`tz_cd`) to UTC; readings flagged `Ic
 2 460 km² vs 2 484, eldo2 808 vs 795, tifm7 2 222 vs 2 258, bluo2 1 239 vs 1 233,
 sloa4 1 472 vs 1 489, wtto2 1 636 vs 1 645). HRAP cells overlapping each basin: talo2
 194, eldo2 76, tifm7 172, bluo2 116.
+
+**SSURGO.** The detailed soil survey, instead of the 4 km STATSGO texture:
+
+```bash
+rffm-maps dmip2 ssurgo -o dmip2-data/ssurgo/eldo2 --forcing dmip2-data/forcing/eldo2
+rffm-maps dmip2 project eldo2 ... --soil dmip2-data/ssurgo/eldo2     # --soil-depth 100 (cm)
+```
+
+The first command writes the map unit polygons (`polygons.csv.gz`, outlines simplified to
+about 20 m) and the sand and clay of their soil horizons (`horizons.csv`). `dmip2 project`
+averages sand and clay from 0 to `--soil-depth` cm for each soil component, then over the
+components of the map unit by their share, and takes the USDA texture class of the result.
+Map units without texture (water, rock, quarries), under 2 % of each basin, get the class of
+the nearest cell. The default depth, 100 cm, is close to the root depths of the model (0.8 m
+for most grassland, 1 m for forest). Rock fragments, common in Ozark soils, are not in the
+texture. Share of each basin, %:
+
+| Class | talo2 | sloa4 | eldo2 | tifm7 | bluo2 |
+|---|---|---|---|---|---|
+| silt loam | 65 | 61 | 58 | 49 | 8 |
+| silty clay loam | 13 | 14 | 8 | 42 | 13 |
+| clay loam | 9 | 11 | 15 | 3 | 34 |
+| clay | 3 | 4 | 2 | 1 | 13 |
+| other | 9 | 11 | 18 | 5 | 33 |
+
+What the soil map changes in the WetSpa scores is in `docs/dmip2.md` of rffm-wetspa.
+STATSGO stays the soil map of the test basins stored there.
 
 **Results (December 2026, 1995-10-01 to 2006-09-30, 96 432 hours).** AORC: no
 missing hours; mean precipitation talo2 1 149 mm/yr, eldo2 1 204, tifm7 1 072,
@@ -203,7 +231,7 @@ rffm-maps status projects/eldo2 && rffm-maps package projects/eldo2 -o runs/eldo
 |---|---|
 | `data/elevation.asc` | 3DEP 1" DEM, block mean on a `--cell` (default 100 m) grid in NAD83 / UTM of the outlet (zone 15, Blue River zone 14), over the basin's HRAP cells plus a margin |
 | `data/landuse.asc` | WorldCover 2021, most common class per cell, as IGBP classes: tree cover → 4 deciduous broadleaf forest (the Ozark oak-hickory forest), grassland and pasture → 10, cropland → 12, built-up → 13, water → 17, wetland → 11, bare → 16 (the ready translation table `worldcover`) |
-| `data/soil.asc` | STATSGO texture of the HRAP cell each model cell lies in (`rffm-maps dmip2 soil`) |
+| `data/soil.asc` | STATSGO texture of the HRAP cell each model cell lies in (`rffm-maps dmip2 soil`), or with an SSURGO folder as `--soil`, the texture of the map unit |
 | `stations/hrap_cells.geojson` | the HRAP cells of `dmip2 aorc`, in HRAP metres with their `crs`, projected by `prepare` |
 | `stations/gauges.geojson` | interior gauges inside the grid (NWIS site coordinates), where links end |
 | `stations/pet.geojson` | one PET station for the basin (not with `--pet oudin`) |

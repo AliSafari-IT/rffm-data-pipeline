@@ -66,6 +66,7 @@ def test_project_of_a_basin(tmp_path):
     from osgeo import gdal
 
     from rffm_data_pipeline.dmip2.precip import write_stations
+    from rffm_data_pipeline.dmip2.ssurgo import download
     from rffm_data_pipeline.forcing.build import build_forcing
     from rffm_data_pipeline.forcing.config import ForcingConfig
     from rffm_data_pipeline.maps.config import ProjectConfig
@@ -130,3 +131,24 @@ def test_project_of_a_basin(tmp_path):
     assert not (other / "stations" / "pet.geojson").exists()
     with pytest.raises(dp.ProjectError, match="oudin"):
         dp.build_project("savoy", tmp_path / "x", forcing, q, dem, lc, soil)
+
+    # the detailed soil survey instead of STATSGO: one map unit of clay over the basin
+    survey = tmp_path / "ssurgo"
+    ring = "-96 35, -93 35, -93 37, -96 37, -96 35"
+    tables = {"mupolygon": [["1", "5", f"POLYGON (({ring}))"]],
+              "chorizon": [["5", "50", "100", "0", "20", "20", "15"],
+                           ["5", "50", "100", "20", "150", "20", "60"]]}  # fmt: skip
+    download(
+        survey,
+        (-94.8, 35.8, -94.7, 35.9),
+        run=lambda sql: tables["mupolygon" if "mupolygon" in sql else "chorizon"],
+    )
+    detailed = tmp_path / "detailed"
+    r = dp.build_project("eldo2", detailed, forcing, q, dem, lc, survey, cell=500.0)
+    assert list(r["soil"]["codes"]) == ["12 clay"] and r["soil"]["depth_cm"] == 100
+    assert "SSURGO" in (detailed / "maps.toml").read_text()
+    top = tmp_path / "top"
+    r = dp.build_project("eldo2", top, forcing, q, dem, lc, survey, cell=500.0, soil_depth=20)
+    assert list(r["soil"]["codes"]) == ["4 silt loam"]
+    with pytest.raises(dp.ProjectError, match="SSURGO folder"):
+        dp.build_project("eldo2", tmp_path / "y", forcing, q, dem, lc, soil, soil_depth=20)
