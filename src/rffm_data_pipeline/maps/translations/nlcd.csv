@@ -1,0 +1,19 @@
+# NLCD, National Land Cover Database of the USA (without the classes for Alaska) -> IGBP
+# Columns: from (number in the map), to (land-use number of the model, IGBP; empty: no data), name.
+from,to,name
+11,17,Open water
+12,15,Perennial ice/snow
+21,10,Developed - open space
+22,13,Developed - low intensity
+23,13,Developed - medium intensity
+24,13,Developed - high intensity
+31,16,Barren land
+41,4,Deciduous forest
+42,1,Evergreen forest
+43,5,Mixed forest
+52,7,Shrub/scrub
+71,10,Grassland/herbaceous
+81,10,Pasture/hay
+82,12,Cultivated crops
+90,11,Woody wetlands
+95,11,Emergent herbaceous wetlands

@@ -34,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..maps.translate import load_translation
 from .hrap import HRAP_PROJ4
 
 #: NWIS site coordinates, lon/lat NAD83 (USGS NLDI ``linked-data/nwissite``, 2026-12).
@@ -74,22 +75,10 @@ INTERIOR: dict[str, list[str]] = {
     "bluo2": ["connr"],
 }
 
-#: ESA WorldCover classes → IGBP classes of the WetSpa land-use table (landuse_remap.csv).
-#: Tree cover is taken as deciduous broadleaf forest, the oak-hickory forest of the Ozarks
-#: (Illinois, Baron Fork, Elk); edit data/landuse.asc or the tables for other forests.
-WORLDCOVER_TO_IGBP: dict[int, int] = {
-    10: 4,  # tree cover → deciduous broadleaf forest
-    20: 7,  # shrubland → open shrublands
-    30: 10,  # grassland (incl. pasture) → grasslands
-    40: 12,  # cropland → croplands
-    50: 13,  # built-up → urban and built-up
-    60: 16,  # bare / sparse vegetation → barren
-    70: 15,  # snow and ice
-    80: 17,  # permanent water bodies
-    90: 11,  # herbaceous wetland → permanent wetlands
-    95: 2,  # mangroves → evergreen broadleaf forest
-    100: 16,  # moss and lichen → barren or sparsely vegetated
-}
+#: ESA WorldCover classes → IGBP classes, the ready table ``worldcover`` (rffm_data_pipeline/
+#: maps/translations). Tree cover is taken as deciduous broadleaf forest, the oak-hickory
+#: forest of the Ozarks (Illinois, Baron Fork, Elk); edit data/landuse.asc for other forests.
+WORLDCOVER_TO_IGBP: dict[int, int] = load_translation("worldcover", Path()).numbers
 
 #: Mean monthly free water surface evaporation, mm/day, January to December: the PE data of
 #: DMIP2 (https://www.weather.gov/owp/oh_hrl_dmip_2_evap, read 2026-12-22). DMIP2 gives no

@@ -177,10 +177,11 @@ def _synthetic(args: argparse.Namespace) -> int:
 
 def _tables(args: argparse.Namespace) -> int:
     from .maps.recipes.wetspa import DEFAULT_TABLES
+    from .maps.translate import READY_TABLES
 
     dest = Path(args.folder)
     dest.mkdir(parents=True, exist_ok=True)
-    for item in DEFAULT_TABLES.iterdir():
+    for item in (*DEFAULT_TABLES.iterdir(), *READY_TABLES.iterdir()):
         if item.name.endswith(".csv"):
             target = dest / item.name
             if target.exists() and not args.force:
@@ -638,7 +639,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("folder")
     s.set_defaults(func=_synthetic)
 
-    s = sub.add_parser("tables", help="copy the default WetSpa lookup tables for editing")
+    s = sub.add_parser(
+        "tables",
+        help="copy the default WetSpa lookup tables and the translation tables for editing",
+    )
     s.add_argument("folder")
     s.add_argument("--force", action="store_true", help="overwrite existing tables")
     s.set_defaults(func=_tables)

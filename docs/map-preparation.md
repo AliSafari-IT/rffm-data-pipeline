@@ -158,7 +158,8 @@ It reports:
   number would get no value, and the model would leave it out. The message lists the numbers
   and their cells. It is an error when `prepare` has made the `mask` of the basin, and only
   cells inside it count. Before that it is a warning for the whole elevation map. `prepare`
-  stops with the same message. Translate the map first (CORINE, for example, uses 311 for
+  stops with the same message. Translate the map with
+  [`[translate]`](#other-land-use-and-soil-numbers-translate) (CORINE, for example, uses 311 for
   broad-leaved forest), or add rows to your own tables (`rffm-maps tables`, `[wetspa] tables`).
 - **forcing**: per table (P, PET, T) the series present, QC passed (no QC warning or
   suspect value), step values missing and filled, and gaps left; per gauge (Q) missing
@@ -307,6 +308,60 @@ are the manual's (February 2009, chapter 3.1) for 12 USDA soil textures and 17 I
 uses, stored as scaled integers like the extension's `.dbf` files. The IGBP → runoff
 group mapping (`landuse_reclass.csv`) is an assumption from the manual's class
 descriptions; check it for your land-use map.
+
+### Other land-use and soil numbers (`[translate]`)
+
+The model knows land use 1 to 17 (IGBP) and soil 1 to 12 (USDA texture). Most public maps use
+other numbers. Name a translation table for them in `maps.toml`:
+
+```toml
+[translate]
+landuse = "corine-raster"        # a ready table
+soil = "tables/my-soil.csv"      # or an own table, relative to maps.toml
+```
+
+`prepare` translates the map after it is fitted to the elevation grid. Your file does not
+change. A number inside the basin that the table does not have is an error, and `status` checks
+the translated numbers. `manifest.json` records the tables under `translations`. Without
+`[translate]` nothing changes.
+
+| Ready table | For |
+|---|---|
+| `corine` | CORINE maps that hold the class codes 111 to 523 |
+| `corine-raster` | the CORINE raster download, where the cells hold 1 to 44 instead of the codes |
+| `nlcd` | NLCD of the USA, without the classes for Alaska |
+| `worldcover` | ESA WorldCover |
+
+**Choose the right CORINE table.** `corine-raster` has the same 44 classes in the same order,
+numbered 1 to 44 (48 means no data). Its numbers 1 to 17 look like valid model numbers. For
+example, 1 is continuous urban fabric in the raster and evergreen needleleaf forest in the
+model. No check can see this mistake when you forget `[translate]`, so look at the numbers of
+your map first. When the highest number is 44 or 48, it is the raster.
+
+| Model (IGBP) | `corine` | `nlcd` | `worldcover` |
+|---|---|---|---|
+| 13 urban | 111, 112, 121, 122, 123, 124, 133 | 22, 23, 24 | 50 |
+| 16 barren or sparsely vegetated | 131, 132, 331, 332, 333, 334, 423 | 31 | 60, 100 |
+| 10 grasslands | 141, 142, 231, 321 | 21, 71, 81 | 30 |
+| 12 croplands | 211, 212, 213, 221, 222, 223, 241 | 82 | 40 |
+| 14 cropland and natural vegetation mosaic | 242, 243 | - | - |
+| 8 woody savannah | 244, 324 | - | - |
+| 4 deciduous broadleaf forest | 311 | 41 | 10 |
+| 1 evergreen needleleaf forest | 312 | 42 | - |
+| 5 mixed forest | 313 | 43 | - |
+| 7 open shrublands | 322 | 52 | 20 |
+| 6 closed shrublands | 323 | - | - |
+| 15 snow and ice | 335 | 12 | 70 |
+| 11 permanent wetlands | 411, 412, 421, 422 | 90, 95 | 90 |
+| 17 water | 511, 512, 521, 522, 523 | 11 | 80 |
+| 2 evergreen broadleaf forest | - | - | 95 (mangroves) |
+
+WorldCover does not say which kind of forest a cell has. Its tree cover becomes deciduous
+broadleaf forest, so change the table when your basin has conifers.
+
+An own table is a CSV file with the columns `from`, `to` and `name`. `name` is only for people,
+and an empty `to` means no data. `rffm-maps tables FOLDER` also copies the ready tables. To
+change one, edit the copy and name its path, for example `landuse = "tables/corine.csv"`.
 
 ## Terrain options (`[terrain]`)
 

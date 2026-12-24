@@ -202,7 +202,7 @@ rffm-maps status projects/eldo2 && rffm-maps package projects/eldo2 -o runs/eldo
 | Project file | From |
 |---|---|
 | `data/elevation.asc` | 3DEP 1" DEM, block mean on a `--cell` (default 100 m) grid in NAD83 / UTM of the outlet (zone 15, Blue River zone 14), over the basin's HRAP cells plus a margin |
-| `data/landuse.asc` | WorldCover 2021, most common class per cell, as IGBP classes: tree cover → 4 deciduous broadleaf forest (the Ozark oak-hickory forest), grassland and pasture → 10, cropland → 12, built-up → 13, water → 17, wetland → 11, bare → 16 (`WORLDCOVER_TO_IGBP`) |
+| `data/landuse.asc` | WorldCover 2021, most common class per cell, as IGBP classes: tree cover → 4 deciduous broadleaf forest (the Ozark oak-hickory forest), grassland and pasture → 10, cropland → 12, built-up → 13, water → 17, wetland → 11, bare → 16 (the ready translation table `worldcover`) |
 | `data/soil.asc` | STATSGO texture of the HRAP cell each model cell lies in (`rffm-maps dmip2 soil`) |
 | `stations/hrap_cells.geojson` | the HRAP cells of `dmip2 aorc`, in HRAP metres with their `crs`, projected by `prepare` |
 | `stations/gauges.geojson` | interior gauges inside the grid (NWIS site coordinates), where links end |

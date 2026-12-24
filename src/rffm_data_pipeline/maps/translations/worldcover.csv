@@ -1,0 +1,14 @@
+# ESA WorldCover -> IGBP. Tree cover is taken as deciduous broadleaf forest
+# Columns: from (number in the map), to (land-use number of the model, IGBP; empty: no data), name.
+from,to,name
+10,4,Tree cover
+20,7,Shrubland
+30,10,Grassland
+40,12,Cropland
+50,13,Built-up
+60,16,Bare / sparse vegetation
+70,15,Snow and ice
+80,17,Permanent water bodies
+90,11,Herbaceous wetland
+95,2,Mangroves
+100,16,Moss and lichen

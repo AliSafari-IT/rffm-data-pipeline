@@ -56,9 +56,6 @@ TABLE_NAMES = (
     "radius",
 )
 
-#: Unknown class numbers named in one message.
-UNKNOWN_LISTED = 10
-
 SOIL_MAPS = {
     # map: (column, divisor)
     "conductivity": ("ks", 100.0001),
@@ -256,19 +253,13 @@ def _classes(values: np.ndarray) -> np.ndarray:
 
 
 def _unknown(what: str, numbers: np.ndarray, table: str, known: set[int]) -> list[str]:
-    """A message on the ``numbers`` that ``table`` does not know, most cells first."""
-    lost = tables.missing_classes(numbers, known)
-    if not lost:
-        return []
-    listed = sorted(lost.items(), key=lambda item: -item[1])
-    text = ", ".join(f"{n} ({c:,} cell{'s' * (c != 1)})" for n, c in listed[:UNKNOWN_LISTED])
-    if len(listed) > UNKNOWN_LISTED:
-        text += f" and {len(listed) - UNKNOWN_LISTED} more"
-    count = "1 number is" if len(lost) == 1 else f"{len(lost)} numbers are"
-    return [
-        f"{what}: {count} not in the table {table}: {text}. Known numbers: "
-        f"{tables.number_ranges(known)}. Translate the map first, or add rows to your own tables"
-    ]
+    return tables.unknown_message(
+        what,
+        numbers,
+        f"the table {table}",
+        known,
+        "Translate the map first ([translate] in maps.toml), or add rows to your own tables",
+    )
 
 
 def load_tables(search: list[Path]) -> tuple[dict[str, list[tables.Row]], dict[str, str]]:

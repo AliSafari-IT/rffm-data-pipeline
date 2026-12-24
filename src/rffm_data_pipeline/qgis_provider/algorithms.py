@@ -37,10 +37,10 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QCoreApplication
 
 from ..maps import d8
-from ..maps.config import ProjectConfig
+from ..maps.config import ProjectConfig, translate_section
 from ..maps.gdalio import read_any, write_tif
 from ..maps.grid import NODATA, Grid, Lattice, write_ascii
-from ..maps.pipeline import prepare_maps, write_maps
+from ..maps.pipeline import prepare_maps, translated, write_maps
 from ..maps.qgis import QgisInProcess
 from ..maps.recipes import RECIPES, RecipeInputs, get_recipe
 from ..maps.terrain import (
@@ -52,6 +52,7 @@ from ..maps.terrain import (
     terrain_from_grids,
     thiessen_grid,
 )
+from ..maps.translate import Translation, load_translation
 
 DOUBLE = Qgis.ProcessingNumberParameterType.Double
 INTEGER = Qgis.ProcessingNumberParameterType.Integer
@@ -661,8 +662,9 @@ class ModelMaps(RffmAlgorithm):
         if recipe.needs_soil and soil is None:
             raise QgsProcessingException(f"the {model} model needs a soil map")
 
-        options, table_dirs = self.options(params, context, model)
+        options, table_dirs, translations = self.options(params, context, model)
         try:
+            landuse, soil = translated(landuse, soil, terrain.mask, translations)
             result = recipe.build(
                 RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs)
             )
@@ -675,19 +677,28 @@ class ModelMaps(RffmAlgorithm):
         feedback.pushInfo(f"{len(written)} maps written to {out}")
         return {"OUTPUT_FOLDER": str(out)}
 
-    def options(self, params, context, model: str) -> tuple[dict[str, Any], list[Path]]:
+    def options(
+        self, params, context, model: str
+    ) -> tuple[dict[str, Any], list[Path], dict[str, Translation]]:
+        """Model options, table folders and translation tables of the TOML file."""
         path = self.parameterAsFile(params, "OPTIONS", context)
         if not path:
-            return {}, []
+            return {}, [], {}
         path = Path(path)
         try:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise QgsProcessingException(f"{path}: {exc}") from exc
+        try:
+            names = translate_section(raw)
+            translations = {k: load_translation(v, path.parent) for k, v in names.items()}
+        except ValueError as exc:
+            raise QgsProcessingException(f"{path}: {exc}") from exc
+        raw.pop("translate", None)
         options = dict(raw.get(model, raw))
         if options.get("tables"):
             options["tables"] = str(path.parent / Path(options["tables"]).expanduser())
-        return options, [path.parent / "tables"]
+        return options, [path.parent / "tables"], translations
 
 
 class PrepareMaps(RffmAlgorithm):
