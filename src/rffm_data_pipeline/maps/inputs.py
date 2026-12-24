@@ -131,7 +131,7 @@ def _check_elevation(path: Path, wkt: str | None, out: InputCheck) -> None:
             "error",
             "grids",
             f"elevation: the file says that its unit is {info.unit!r}. The model needs metres; "
-            "convert the elevations first",
+            "convert the elevations first, for example with 'rffm-maps elevation'",
         )
     if info.data_type in ("Byte", "Int8"):
         out.add(
@@ -236,7 +236,8 @@ def vertical_unit(wkt: str | None) -> str | None:
 def _unit_message(name: str | None, unit: str) -> str:
     return (
         f"{name} has coordinates in {unit}. The model needs metres. Reproject the elevation "
-        "map, for example to the UTM zone of your basin, and use its EPSG code as crs"
+        "map with 'rffm-maps elevation', for example to the UTM zone of your basin, and use its "
+        "EPSG code as crs"
     )
 
 

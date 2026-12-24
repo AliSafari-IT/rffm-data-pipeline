@@ -30,6 +30,11 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
   rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
 ```
 
+`rffm-maps elevation FILES --crs EPSG:<n> --cell 100 --area basin.gpkg -o data/elevation.tif`
+makes the elevation map of a project from downloaded DEM files: it joins tiles, reprojects,
+cuts to a rectangle and converts feet to metres. See
+[Make the elevation map](docs/map-preparation.md#make-the-elevation-map).
+
 `rffm-maps status PROJECT` says whether a project is ready for a model run: the
 `[project]` manifest (`name`, `crs` as an EPSG code, `dt_hours`), every input grid present
 and on the elevation grid, each forcing table present, QC passed and gaps left, the

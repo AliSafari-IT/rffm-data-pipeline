@@ -1,5 +1,6 @@
-"""Command line: ``rffm-maps status | prepare | check-grids | forcing | package | compare``,
-``synthetic | tables | qgis-plugin``, and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma import."""
+"""Command line: ``rffm-maps elevation | status | prepare | check-grids | forcing | package |
+compare | synthetic | tables | qgis-plugin``, and ``rffm-maps dmip2 ...`` for the DMIP2 Oklahoma
+import."""
 
 from __future__ import annotations
 
@@ -36,6 +37,30 @@ def _check_grids(args: argparse.Namespace) -> int:
     if check.failed:
         print("rffm-maps: strict: input grids are not on the elevation grid", file=sys.stderr)
         return 1
+    return 0
+
+
+def _elevation(args: argparse.Namespace) -> int:
+    from .maps.elevation import make_elevation, maps_toml_lines
+
+    r = make_elevation(
+        args.files,
+        args.output,
+        args.crs,
+        args.cell,
+        area=args.area,
+        bounds=args.bounds,
+        margin=args.margin,
+        unit=args.unit,
+        force=args.force,
+    )
+    print(f"elevation map written to {r.path}")
+    print(f"  grid: {r.ncols} x {r.nrows} cells of {r.cell:g} m, {r.crs} ({r.resampling})")
+    converted = f" (converted from feet, x {r.factor:.10g})" if r.factor != 1 else ""
+    print(f"  elevation: lowest {r.min:.6g} m, highest {r.max:.6g} m{converted}")
+    for warning in r.warnings:
+        print(f"  warning: {warning}")
+    print(f"\nLines for maps.toml:\n\n{maps_toml_lines(r)}", end="")
     return 0
 
 
@@ -520,6 +545,39 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", help="status JSON file (default: PROJECT/status.json; '-': none)"
     )
     s.set_defaults(func=_status)
+
+    s = sub.add_parser(
+        "elevation",
+        help="make the elevation map (DEM) of a project from downloaded files",
+        description="Joins elevation files (DEM), puts them on square cells in a projected "
+        "coordinate system in metres, cuts them to a rectangle and converts feet to metres. "
+        "The vertical datum is not changed.",
+    )
+    s.add_argument("files", nargs="+", help="one or more elevation rasters; they are joined")
+    s.add_argument(
+        "--crs", required=True, help="coordinate system of the result, in metres (EPSG:<n>)"
+    )
+    s.add_argument("--cell", type=float, required=True, help="cell size in metres")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--area", help="polygon or point layer: keep the rectangle around it")
+    g.add_argument(
+        "--bounds",
+        type=float,
+        nargs=4,
+        metavar=("XMIN", "YMIN", "XMAX", "YMAX"),
+        help="the rectangle to keep, in --crs (default: the whole input)",
+    )
+    s.add_argument(
+        "--margin", type=int, default=10, help="extra cells around the rectangle (default 10)"
+    )
+    s.add_argument(
+        "--unit",
+        choices=("metres", "feet"),
+        help="unit of the elevations, when the files do not name it or name a wrong one",
+    )
+    s.add_argument("-o", "--output", required=True, help="the result, a .tif or .asc file")
+    s.add_argument("--force", action="store_true", help="replace an existing result")
+    s.set_defaults(func=_elevation)
 
     s = sub.add_parser("prepare", help="derive all maps of a project")
     s.add_argument("project", help="project folder with maps.toml, or the TOML file")

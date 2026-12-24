@@ -39,6 +39,9 @@ come from it, so it must be a real elevation map (DEM or DTM):
 `rffm-maps status` checks this, and `rffm-maps prepare` stops on its errors
 (see [Readiness check](#readiness-check)).
 
+A downloaded DEM often comes in degrees, in tiles, with very small cells or in feet.
+[`rffm-maps elevation`](#make-the-elevation-map) makes one ready map from it.
+
 **Stations.** Station layers may be
 any OGR format (Shapefile, GeoPackage, GeoJSON). A layer that declares another CRS (a
 Shapefile's `.prj`, a GeoPackage's CRS, a GeoJSON `crs` member) is projected onto the
@@ -67,12 +70,47 @@ result.maps["t0_h"]  # Path of t0_h.asc
 The station tables (P, PET, T, Q) come from the [forcing stage](forcing.md):
 `rffm-maps forcing PROJECT`.
 
-CLI: `rffm-maps status PROJECT` (see [Readiness check](#readiness-check)),
+CLI: `rffm-maps elevation FILES` (see [Make the elevation map](#make-the-elevation-map)),
+`rffm-maps status PROJECT` (see [Readiness check](#readiness-check)),
 `rffm-maps prepare PROJECT [-o OUT]`, `rffm-maps check-grids PROJECT` (see
 [Grid check](#grid-check)), `rffm-maps compare NEW REFERENCE`,
 `rffm-maps tables FOLDER` (copy the default WetSpa tables for editing),
 `rffm-maps synthetic FOLDER`, `rffm-maps qgis-plugin` (see
 [In QGIS](#in-qgis-processing-provider-and-model)).
+
+## Make the elevation map
+
+The elevation map sets the model grid, so it is the only map that must be ready before
+`prepare`. Land-use and soil maps are fitted to it. One command makes it from one or more
+downloaded files:
+
+```bash
+rffm-maps elevation tile1.tif tile2.tif \
+    --crs EPSG:32631 --cell 100 --area basin.gpkg -o data/elevation.tif
+```
+
+| Option | Meaning |
+|---|---|
+| files | one or more rasters in the same coordinate system; they are joined first |
+| `--crs` | coordinate system of the result, projected in metres, such as the UTM zone of the basin |
+| `--cell` | cell size in metres |
+| `--area FILE` | polygon or point layer (any OGR format); the map is cut to the rectangle around it |
+| `--bounds XMIN YMIN XMAX YMAX` | the rectangle itself, in `--crs`; not together with `--area`. Without either, the whole input is kept |
+| `--margin` | extra cells around the rectangle, default 10 |
+| `--unit` | `metres` or `feet`; needed when the files do not name their unit, or name a wrong one |
+| `-o` | result, `.tif` or `.asc`; an existing file is replaced only with `--force` |
+
+It prints the grid size, the lowest and highest elevation and the lines for `maps.toml`.
+
+- The map is cut to a rectangle, never along the basin boundary: `prepare` finds the boundary
+  itself, and the flow near the edge needs the cells around it. Take the rectangle wide enough.
+- New cells larger than the old ones get the average of the old cells, smaller ones a bilinear
+  value.
+- Feet are converted to metres (0.3048, or 1200/3937 for US survey feet) and the result says
+  that its unit is `m`. The **vertical datum is not changed**: note it in `vertical_datum`.
+- A file without a coordinate system is refused, because a guess would put it in the wrong
+  place. An `--area` in GeoJSON without a `crs` member is taken to be in `--crs`.
+- It warns when a part of the rectangle has no elevation, for example because a tile is missing.
 
 ## Readiness check
 
