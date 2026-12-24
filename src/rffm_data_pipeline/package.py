@@ -1,7 +1,7 @@
 """Model package export (``rffm-maps package``): a run-ready WetSpa folder with a manifest.
 
 The hand-over from data preparation (stage 2) to the model (stage 3). One folder that
-holds everything a WetSpa run needs, in the layout of rffm-wetspa ``docs/io-spec.md``::
+holds everything a WetSpa run needs, in the layout of the WetSpa docs, ``io-spec.md``::
 
     RUN/
       wetspa.json        model configuration (paths relative to this file)
@@ -48,7 +48,7 @@ CONFIG_FILE = "wetspa.json"
 PACKAGE_FOLDERS = ("grids", "tables", "reports")
 MANIFEST = "package.json"
 
-# The grids WetSpa reads (rffm-wetspa docs/io-spec.md, Grids).
+# The grids WetSpa reads (WetSpa docs, io-spec.md, Grids).
 REQUIRED_GRIDS = (
     "watershed",
     "link",
@@ -99,7 +99,7 @@ def kg_per_step(dt_hours: int, per_day: float = KG_PER_DAY) -> float:
 
 def first_values(dt_hours: int) -> dict[str, float]:
     """Parameters whose first value differs from WetSpa's defaults, which are for a daily step
-    (rffm-wetspa docs/parameterization.md)."""
+    (WetSpa docs, parameterization.md)."""
     if dt_hours == 24:
         return {}
     values = {"kg": kg_per_step(dt_hours)}

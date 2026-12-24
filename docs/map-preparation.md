@@ -297,7 +297,7 @@ maps only. A new model adds a `Recipe` subclass and registers it in `RECIPES`.
 
 ### WetSpa
 
-Writes the grids rffm-wetspa reads (its `docs/io-spec.md`): `elevation`, `mask`,
+Writes the grids rffm-wetspa reads (WetSpa docs, `io-spec.md`): `elevation`, `mask`,
 `slope`, `link`, `watershed`, `thiessen_*`, `conductivity`, `porosity`, `fieldcap`,
 `residual`, `poreindex`, `wiltingpoint`, `maxsatur`, `rootdepth`, `v_fraction`,
 `interc_max`, `interc_min`, `lai_max`, `lai_min`, `runoff_co`, `depression`, `t0_h`,

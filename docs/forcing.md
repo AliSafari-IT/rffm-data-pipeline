@@ -2,7 +2,7 @@
 
 The second half of WetSpa's inputs: the station tables `P.txt`, `PET.txt`, `T.txt` and
 the observed discharge `Q.txt`, built from raw station series. The format is the one of
-rffm-wetspa [`docs/io-spec.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/main/docs/io-spec.md),
+rffm-wetspa [`io-spec.md`](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/io-spec.md),
 *Station tables*:
 
 ```
