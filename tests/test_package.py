@@ -18,6 +18,7 @@ from rffm_data_pipeline.package import (
     REQUIRED_GRIDS,
     PackageError,
     build_package,
+    first_values,
     kg_per_step,
     verify_package,
 )
@@ -249,6 +250,8 @@ def test_package_gives_kg_per_step_for_other_steps(project):
     build_forcing(project)
     c = build_package(project).config
     assert c["dt_hours"] == 48
-    assert c["parameters"]["kg"] == pytest.approx(1 - 0.99**2)
+    assert c["parameters"] == {"kg": pytest.approx(1 - 0.99**2)}
     assert kg_per_step(1) == pytest.approx(1 - 0.99 ** (1 / 24))
     assert kg_per_step(24) == pytest.approx(0.01)
+    assert first_values(1) == {"kg": kg_per_step(1), "g_max": 250}
+    assert first_values(24) == {}
