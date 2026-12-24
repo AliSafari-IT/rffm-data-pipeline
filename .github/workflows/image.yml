@@ -1,0 +1,108 @@
+name: Docker image
+
+# Publishes the image of docker/Dockerfile on the GitHub Container Registry:
+#   ghcr.io/alisafari-it/rffm-data-pipeline:<version> and :latest
+# To publish a new version: raise `version` in pyproject.toml, merge, and push the tag
+# v<version> (or use "Run workflow" on main). A published version is never replaced.
+# A new package is private; only the owner can make it public, in the package settings.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+
+env:
+  IMAGE: ghcr.io/alisafari-it/rffm-data-pipeline
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version (from pyproject.toml, the same as the tag)
+        id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          case "$GITHUB_REF" in
+            "refs/tags/v$version" | refs/heads/main) ;;
+            refs/tags/*)
+              echo "::error::The tag $GITHUB_REF_NAME and the version $version in pyproject.toml do not agree."
+              exit 1 ;;
+            *)
+              echo "::error::Run this workflow on main or with a version tag, not on $GITHUB_REF_NAME."
+              exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Stop if this version is already published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if out=$(docker manifest inspect "$IMAGE:$VERSION" 2>&1); then
+            echo "::error::$IMAGE:$VERSION is already published. Raise the version in pyproject.toml."
+            exit 1
+          fi
+          echo "$out"
+          # "denied" is the answer for a package that does not exist yet. If it means that the
+          # login has no access, the push below fails too. Any other answer proves nothing.
+          if ! grep -qiE "manifest unknown|no such manifest|not found|denied" <<< "$out"; then
+            echo "::error::Could not find out whether $IMAGE:$VERSION is already published."
+            exit 1
+          fi
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: docker build -f docker/Dockerfile -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+      - name: Synthetic basin in the new image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/examples/synthetic:/work" \
+            "$IMAGE:$VERSION" prepare . -o maps
+          test -f examples/synthetic/maps/t0_h.asc
+          test -f examples/synthetic/maps/thiessen_p.asc
+      - name: Push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+
+  try:
+    # The published image as a user gets it: no source code, only docker pull and docker run.
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Pull the published image
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE:$VERSION"
+      - name: Prepare a project with it
+        run: |
+          mkdir mybasin
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/mybasin:/work" --entrypoint python3 \
+            "$IMAGE:$VERSION" -c \
+            'from rffm_data_pipeline.maps.synthetic import write_basin; write_basin(".")'
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/mybasin:/work" \
+            "$IMAGE:$VERSION" prepare . -o maps
+          test -f mybasin/maps/t0_h.asc

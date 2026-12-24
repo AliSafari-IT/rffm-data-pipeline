@@ -7,6 +7,9 @@
 ARG QGIS_IMAGE=qgis/qgis:4.4.1
 FROM ${QGIS_IMAGE}
 
+# Links the package on ghcr.io to the repository (.github/workflows/image.yml publishes it).
+LABEL org.opencontainers.image.source=https://github.com/AliSafari-IT/rffm-data-pipeline
+
 ENV QT_QPA_PLATFORM=offscreen \
     GDAL_PAM_ENABLED=NO \
     PYTHONDONTWRITEBYTECODE=1 \
