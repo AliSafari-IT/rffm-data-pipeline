@@ -16,6 +16,7 @@ import numpy as np
 from .. import __version__
 from .config import ProjectConfig
 from .grid import Grid, describe_lattice, write_ascii
+from .inputs import InputMapError, check_inputs
 from .qgis import QgisProcess, Runner
 from .recipes import RecipeInputs, RecipeOutput, get_recipe
 from .terrain import TerrainMaps, load_base_map, run_terrain
@@ -43,8 +44,12 @@ def prepare_maps(
     ``config`` is a :class:`ProjectConfig`, a ``maps.toml`` file or a project folder.
     Model maps go to ``output_dir``; intermediates to ``output_dir/intermediate``; a
     ``manifest.json`` records inputs (with SHA-256), options, tools and map statistics.
+    An elevation map or coordinate system that cannot be used stops it (:mod:`.inputs`).
     """
     cfg = config if isinstance(config, ProjectConfig) else ProjectConfig.load(config, output_dir)
+    errors = check_inputs(cfg).errors
+    if errors:
+        raise InputMapError("; ".join(errors))
     out = Path(output_dir) if output_dir else cfg.output_dir
     out.mkdir(parents=True, exist_ok=True)
     qgis = qgis or QgisProcess()

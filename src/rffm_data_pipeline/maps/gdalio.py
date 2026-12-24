@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -199,6 +200,22 @@ def raster_header(path: str | Path) -> tuple[Lattice, float | None, str | None]:
     wkt = ds.GetProjection() or None
     ds = None
     return lat, nodata, wkt
+
+
+def band_info(path: str | Path) -> dict[str, Any]:
+    """What a raster says about itself: ``bands``, ``data_type`` and ``unit`` of band 1
+    (None if not given), and whether it is ``georeferenced``."""
+    gdal, _ = _gdal()
+    ds = gdal.Open(str(path))
+    band = ds.GetRasterBand(1)
+    out = {
+        "bands": ds.RasterCount,
+        "data_type": gdal.GetDataTypeName(band.DataType),
+        "unit": band.GetUnitType() or None,
+        "georeferenced": ds.GetGeoTransform(can_return_null=True) is not None,
+    }
+    band = ds = None
+    return out
 
 
 def rasterize_ids(path: str | Path, lattice: Lattice, field: str | None = None) -> np.ndarray:

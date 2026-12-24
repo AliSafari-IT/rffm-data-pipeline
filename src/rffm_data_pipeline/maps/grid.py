@@ -123,6 +123,8 @@ def read_header(path: str | os.PathLike[str]) -> tuple[Lattice, float | None, in
     if "xllcorner" in keys:
         xll, yll = float(keys["xllcorner"]), float(keys["yllcorner"])
         text = (keys["xllcorner"], keys["yllcorner"])
+    elif "xllcenter" not in keys:
+        raise ValueError(f"{path}: no georeference (xllcorner and yllcorner) in the header")
     else:
         xll = float(keys["xllcenter"]) - cellsize / 2
         yll = float(keys["yllcenter"]) - cellsize / 2

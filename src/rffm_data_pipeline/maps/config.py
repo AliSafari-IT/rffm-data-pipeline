@@ -7,6 +7,7 @@ A project folder holds the base maps, station layers and a TOML file::
     description = "..."         # optional
     model = "wetspa"            # recipe; "none" for the terrain maps only
     crs = "EPSG:32631"          # EPSG code of the model grid (rffm-maps status requires it)
+    vertical_datum = "EGM2008"  # optional note, copied to status.json; not used to compute
     dt_hours = 24               # model time step; [forcing] dt_hours defaults to it
     strict = false              # true: fail on a map off the elevation grid, never resample
 
