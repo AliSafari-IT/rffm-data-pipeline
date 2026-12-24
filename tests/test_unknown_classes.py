@@ -26,11 +26,11 @@ def basin(tmp_path: Path) -> Path:
     return write_basin(tmp_path / "basin")
 
 
-def _set(basin: Path, name: str, cells: dict[tuple[int, slice | int], int]) -> None:
+def _set(basin: Path, name: str, *cells: tuple[int, slice | int, int]) -> None:
     path = basin / "data" / f"{name}.asc"
     grid = read_ascii(path, "int")
-    for index, value in cells.items():
-        grid.data[index] = value
+    for row, cols, value in cells:
+        grid.data[row, cols] = value
     write_ascii(path, grid)
 
 
@@ -54,7 +54,7 @@ def test_all_numbers_known(basin):
 
 def test_unknown_numbers_inside_the_basin(basin):
     _mask(basin, slice(20, 60))
-    _set(basin, "landuse", {(40, slice(10, 22)): 311, (41, 10): 312, (0, 5): 999})
+    _set(basin, "landuse", (40, slice(10, 22), 311), (41, 10, 312), (0, 5, 999))
     message = (
         "landuse: 2 numbers are not in the table landuse_remap: 311 (12 cells), 312 (1 cell). "
         f"Known numbers: 1 to 17. {ADVICE}"
@@ -62,7 +62,7 @@ def test_unknown_numbers_inside_the_basin(basin):
     assert _findings(basin) == [("error", message)]  # 999 lies outside the basin
 
     # A cell without data keeps its own warning and is not counted here.
-    _set(basin, "landuse", {(41, 10): NODATA})
+    _set(basin, "landuse", (41, 10, NODATA))
     levels = _findings(basin)
     assert ("warning", "landuse: 1 NODATA cell(s) inside the catchment") in levels
     assert any("1 number is not in the table landuse_remap: 311 (12" in m for _, m in levels)
@@ -70,7 +70,7 @@ def test_unknown_numbers_inside_the_basin(basin):
 
 
 def test_before_prepare_it_is_a_warning(basin):
-    _set(basin, "soil", {(40, 10): 99})
+    _set(basin, "soil", (40, 10, 99))
     ((level, message),) = _findings(basin)
     assert level == "warning"
     assert message.startswith("soil: 1 number is not in the table soil_remap: 99 (1 cell)")
@@ -90,8 +90,8 @@ def test_all_numbers_unknown(basin):
 
 def test_tables_of_the_project(basin, tmp_path):
     _mask(basin, slice(20, 60))
-    _set(basin, "landuse", {(40, 10): 311})
-    _set(basin, "soil", {(40, 11): 13})
+    _set(basin, "landuse", (40, 10, 311))
+    _set(basin, "soil", (40, 11, 13))
     assert main(["tables", str(basin / "tables")]) == 0
 
     def add(table: str, row: str) -> None:
@@ -144,7 +144,7 @@ def test_a_broken_table_is_an_error(basin):
 
 
 def test_model_without_class_maps(basin):
-    _set(basin, "landuse", {(40, 10): 311})
+    _set(basin, "landuse", (40, 10, 311))
     cfg = ProjectConfig.load(basin)
     assert len(check_classes(cfg)) == 1
     cfg.model = "none"
@@ -183,7 +183,7 @@ def test_recipe_names_the_numbers():
 @pytest.mark.qgis
 @pytest.mark.skipif(shutil.which("qgis_process") is None, reason="needs qgis_process")
 def test_prepare_stops_with_the_message_of_status(basin):
-    _set(basin, "landuse", {(40, slice(10, 22)): 311})
+    _set(basin, "landuse", (40, slice(10, 22), 311))
     with pytest.raises(TableError) as exc:
         prepare_maps(basin)
     assert not (basin / "maps" / "mask.asc").exists()
