@@ -16,8 +16,38 @@ GIS algorithms run through `qgis_process` in the official QGIS Docker image
 
 ## Quick start
 
+### Get the image
+
+Download the ready image and give it a short name, which all commands on this page use:
+
+```bash
+docker pull ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0
+docker tag ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0 rffm-data-pipeline   # a short name
+```
+
+The package is private for now, so log in first with a GitHub account that has access to it.
+Use a personal access token (classic) with the scope `read:packages` as the password:
+
+```bash
+docker login ghcr.io -u <your GitHub name>
+```
+
+The second way is to build the image from the source code, in a clone of this repository:
+
 ```bash
 docker build -f docker/Dockerfile -t rffm-data-pipeline .
+```
+
+**Mac with an Apple processor.** QGIS publishes its image only for Intel and AMD processors
+(`linux/amd64`), so this image exists only for them too. Docker Desktop can emulate such a
+processor: add `--platform linux/amd64` to `docker pull`, `docker build` and `docker run`. This
+is slower than on an Intel or AMD computer, and we have not tested it.
+
+### Prepare the example
+
+In a clone of this repository, which holds the example project:
+
+```bash
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
   rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
 ```

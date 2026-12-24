@@ -25,10 +25,14 @@ and model (*Map preparation*) for QGIS Desktop. See
 [docs/map-preparation.md](docs/map-preparation.md).
 
 ```bash
-docker build -f docker/Dockerfile -t rffm-data-pipeline .
+docker pull ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0
+docker tag ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0 rffm-data-pipeline   # a short name
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
   rffm-data-pipeline prepare examples/synthetic -o examples/synthetic/maps
 ```
+
+Or build the image from the source code: `docker build -f docker/Dockerfile -t rffm-data-pipeline .`
+The image is private for now, see [Get the image](docs/map-preparation.md#get-the-image).
 
 `rffm-maps elevation FILES --crs EPSG:<n> --cell 100 --area basin.gpkg -o data/elevation.tif`
 makes the elevation map of a project from downloaded DEM files: it joins tiles, reprojects,
