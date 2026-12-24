@@ -24,7 +24,22 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
 
 A project is a folder with the base maps, station layers and a `maps.toml`
 (see [examples/synthetic/maps.toml](../examples/synthetic/maps.toml)). The elevation grid
-sets the model grid: its extent, cell size and CRS (`[project] crs`). Station layers may be
+sets the model grid: its extent, cell size and CRS (`[project] crs`).
+
+**What the elevation map must have.** Slopes, flow directions, rivers and travel times all
+come from it, so it must be a real elevation map (DEM or DTM):
+
+- one band, with the elevation of the ground in **metres** in every cell. A grayscale picture
+  of the relief, for example with values from 0 to 255, does not work: its values are relative,
+  so the slopes have no meaning. Convert elevations in feet to metres first;
+- a position and a cell size, in a **projected coordinate system in metres**, such as the UTM
+  zone of the basin. Degrees (EPSG:4326) or feet do not work, because slope is elevation
+  difference divided by distance and area is cell size times cell size.
+
+`rffm-maps status` checks this, and `rffm-maps prepare` stops on its errors
+(see [Readiness check](#readiness-check)).
+
+**Stations.** Station layers may be
 any OGR format (Shapefile, GeoPackage, GeoJSON). A layer that declares another CRS (a
 Shapefile's `.prj`, a GeoPackage's CRS, a GeoJSON `crs` member) is projected onto the
 model grid for the Thiessen grids and gauges; a GeoJSON without a `crs` member is taken to
@@ -70,12 +85,29 @@ or table, and answers whether a model run can start. The project manifest is the
 name = "synthetic"
 description = "Synthetic 60 x 80 basin, January 2001"   # optional
 crs = "EPSG:32631"   # required: EPSG code of the model grid (a bare 32631 works too)
+vertical_datum = "EGM2008"   # optional note on the elevations; not used to compute
 dt_hours = 24        # model time step; [forcing] dt_hours defaults to it and must match it
 ```
 
 It reports:
 
-- **project**: the manifest; no `crs`, or a `crs` that is not an EPSG code, is an error.
+- **project**: the manifest; no `crs`, a `crs` that is not an EPSG code, or a `crs` in
+  degrees or feet instead of metres, is an error.
+- **elevation map**: its lowest and highest value, to compare with the real basin, and:
+
+  | Situation | Report |
+  |---|---|
+  | more than one band (a colour picture) | error |
+  | the file says that its unit is not metres, for example feet | error |
+  | no georeference (position and cell size) | error |
+  | its coordinate system is in degrees or feet | error |
+  | all cells have the same value, or no cell has one | error |
+  | 8-bit whole numbers (0 to 255), as in a grayscale picture | warning |
+  | coordinates and cell size look like degrees, but no CRS says so | warning |
+
+  An `.asc` file does not say its unit, data type or number of bands, so only its values and
+  coordinates are checked. Coordinate systems are looked up with GDAL (the Docker image);
+  without GDAL only the last row covers degrees.
 - **grids**: elevation, land use, soil (and a user flow direction or subbasin raster):
   present, aligned with the elevation grid, NODATA holes in the catchment (the
   [grid check](#grid-check) below); and each station layer present and on or near the
@@ -83,6 +115,13 @@ It reports:
   an error, as it is almost always in another CRS (lon/lat or HRAP metres on a UTM grid).
   A layer that declares its own CRS is projected by `prepare`; with IDW configured that
   is a warning.
+- **land-use and soil numbers**: every number must have a row in the lookup tables that the
+  project uses (its own, or the defaults: land use 1 to 17, soil 1 to 12). A cell with another
+  number would get no value, and the model would leave it out. The message lists the numbers
+  and their cells. It is an error when `prepare` has made the `mask` of the basin, and only
+  cells inside it count. Before that it is a warning for the whole elevation map. `prepare`
+  stops with the same message. Translate the map first (CORINE, for example, uses 311 for
+  broad-leaved forest), or add rows to your own tables (`rffm-maps tables`, `[wetspa] tables`).
 - **forcing**: per table (P, PET, T) the series present, QC passed (no QC warning or
   suspect value), step values missing and filled, and gaps left; per gauge (Q) missing
   steps and the water balance (P, Q, Q/P over the period, see [forcing](forcing.md)).
@@ -98,8 +137,8 @@ or `not_ready`; the command exits with 1 for `not_ready`.
 
 `status.json` (default beside `maps.toml`; `-o -` writes none) is the contract for the
 status badges of the API and UI. Top-level keys: `schema` (1; changes only when a key is
-removed or changes meaning), `status`, `ready`, `project`, `grids` (`layers[]` with
-`name`, `path`, `present`, `aligned`, `differences`, `nodata_holes`), `stations[]`,
+removed or changes meaning), `status`, `ready`, `project`, `grids` (`elevation` with `min`,
+`max`, `unit`, `bands`, `data_type`; `layers[]` with `name`, `path`, `present`, `aligned`, `differences`, `nodata_holes`), `stations[]`,
 `forcing` (`window`, `tables[]` with `file`, `present`, `qc_passed`, `missing_steps`,
 `filled`, `gaps_left`, `period`, `water_balance`), `period` (`common`, `window_inside`,
 `starts_latest`, `ends_earliest`) and `problems[]` (`level`, `section`, `message`).

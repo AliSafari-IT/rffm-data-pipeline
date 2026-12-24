@@ -97,6 +97,11 @@ def _package(args: argparse.Namespace) -> int:
         f"  {period['steps']} steps of {period['dt_hours']} h, {period['first_row']} to "
         f"{period['last_row']}"
     )
+    if result.kept:
+        print(f"  kept in the folder: {', '.join(result.kept)}")
+        print("  note: earlier calibrations and results in it belong to the old data")
+    if result.config_backup:
+        print(f"  wetspa.json had changes; the old file is now {result.config_backup}")
     for g in m["gauges"]:
         print(f"  gauge {g['name']}: subbasin {g['subbasin']} ({g['from']}), {g['file']}")
     print(
@@ -547,7 +552,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--output", help="package folder (default: [package] output_dir, run)")
     s.add_argument("--maps", help="prepared maps (default: [project] output_dir)")
     s.add_argument("--forcing", help="forcing tables (default: [forcing] output_dir)")
-    s.add_argument("--force", action="store_true", help="replace an earlier package")
+    s.add_argument(
+        "--force",
+        action="store_true",
+        help="replace the files of an earlier package; keeps all other files, such as "
+        "calibrations/, scenario files and output/",
+    )
     s.set_defaults(func=_package)
 
     s = sub.add_parser("verify-package", help="check a package's files against package.json")

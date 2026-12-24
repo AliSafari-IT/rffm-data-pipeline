@@ -3,9 +3,11 @@
 One pass over a project's ``maps.toml`` that answers, without writing any map or table:
 
 - **project**: the ``[project]`` manifest (``name``, ``crs`` as an EPSG code, ``dt_hours``,
-  ``description``);
-- **grids**: each input grid present and on the elevation grid, with its NODATA holes in
-  the catchment (the checks of ``rffm-maps check-grids``), and each station layer present;
+  ``description``, ``vertical_datum``);
+- **grids**: whether the elevation map holds real elevations, the coordinate system is in
+  metres and every land-use and soil number is in the lookup tables (:mod:`.maps.inputs`);
+  each input grid present and on the elevation grid, with its NODATA holes in the catchment
+  (the checks of ``rffm-maps check-grids``), and each station layer present;
 - **forcing**: per table (P, PET, T) the series present, QC passed, step values missing
   and filled, and gaps left; per gauge (Q) the series present, missing steps and the water
   balance;
@@ -27,12 +29,14 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from . import __version__
+from .maps.inputs import InputCheck, check_classes, check_inputs
 
 SCHEMA = 1
 EPSG = re.compile(r"^EPSG:\d+$", re.IGNORECASE)
@@ -91,7 +95,10 @@ def project_status(project: str | Path) -> dict[str, Any]:
         cfg = None
     out["project"] = _project(raw.get("project", {}), cfg, root, problems)
     if cfg is not None:
+        inputs = _inputs(cfg, problems)
         out["grids"] = _grids(cfg, root, problems)
+        _classes(cfg, problems)
+        out["grids"]["elevation"] = asdict(inputs.elevation) if inputs.elevation else None
         out["stations"] = [
             {"key": key, "path": _rel(p, root), "present": p.exists()}
             for key, p in sorted(cfg.stations.items())
@@ -99,10 +106,35 @@ def project_status(project: str | Path) -> dict[str, Any]:
         for s in out["stations"]:
             if not s["present"]:
                 problems.add("error", "stations", f"station layer {s['key']}: no file {s['path']}")
-            else:
+            elif inputs.georeferenced:
                 s.update(_station_position(s, cfg, raw, problems))
     out["forcing"], out["period"] = _forcing(raw, root, problems)
     return _finish(out)
+
+
+def _inputs(cfg, problems: _Problems) -> InputCheck:
+    """The elevation map and the coordinate system: real elevations, in metres."""
+    try:
+        check = check_inputs(cfg)
+    except Exception as exc:  # noqa: BLE001 - any unreadable input is a finding here
+        problems.add("error", "grids", f"elevation: {exc}")
+        return InputCheck()
+    for f in check.findings:
+        problems.add(f.level, f.section, f.message)
+    return check
+
+
+def _classes(cfg, problems: _Problems) -> None:
+    """Land-use and soil numbers without a row in the lookup tables."""
+    try:
+        findings = check_classes(cfg)
+    except Exception as exc:  # noqa: BLE001 - e.g. a table without a column
+        message = f"land-use and soil numbers not checked: {exc}"
+        if not any(p["level"] == "error" and p["section"] == "grids" for p in problems):
+            problems.add("error", "grids", message)
+        return
+    for f in findings:
+        problems.add(f.level, f.section, f.message)
 
 
 def _station_position(s: dict, cfg, raw: dict, problems: _Problems) -> dict[str, Any]:
@@ -185,6 +217,7 @@ def _project(section: dict, cfg, root: Path, problems: _Problems) -> dict[str, A
         "description": section.get("description"),
         "crs": crs,
         "dt_hours": section.get("dt_hours"),
+        "vertical_datum": section.get("vertical_datum"),  # a note; nothing is computed with it
         "model": cfg.model if cfg else section.get("model", "wetspa"),
     }
     if not section:
@@ -446,6 +479,14 @@ def text_report(status: dict[str, Any]) -> str:
         head += f" ({', '.join(extras)})"
     lines = [f"{head}: {status['status'].replace('_', ' ').upper()}", ""]
     grids = status.get("grids")
+    elevation = (grids or {}).get("elevation")
+    if elevation and elevation["min"] is not None:
+        datum = f", vertical datum {p['vertical_datum']}" if p.get("vertical_datum") else ""
+        lines += [
+            f"Elevation: lowest {elevation['min']:.6g}, highest {elevation['max']:.6g}, taken as "
+            f"metres{datum}. Does this fit your basin?",
+            "",
+        ]
     if grids and grids.get("layers"):
         rows = [["grid", "path", "present", "aligned", "holes"]]
         for g in grids["layers"]:

@@ -19,8 +19,14 @@ rffm-maps verify-package RUN       # files still as in package.json?
 ```
 
 `--maps` and `--forcing` point to other folders than `[project] output_dir` and
-`[forcing] output_dir`; `--force` replaces an earlier package (never a folder without a
-`package.json`).
+`[forcing] output_dir`.
+
+**Packaging again.** When the data have changed, `--force` replaces the package in the same
+folder. It removes only the files that the old `package.json` lists and then writes the new
+ones. Everything else stays: `calibrations/`, scenario files, `output/` and any other file of
+yours. The command prints what it kept. Earlier calibrations and results belong to the old
+data, so check whether they still hold. If you changed `wetspa.json` by hand, the old file is
+kept as `wetspa.json.bak`. A folder without a `package.json` is never replaced.
 
 ## Layout
 

@@ -16,6 +16,7 @@ import numpy as np
 from .. import __version__
 from .config import ProjectConfig
 from .grid import Grid, describe_lattice, write_ascii
+from .inputs import InputMapError, check_inputs
 from .qgis import QgisProcess, Runner
 from .recipes import RecipeInputs, RecipeOutput, get_recipe
 from .terrain import TerrainMaps, load_base_map, run_terrain
@@ -43,8 +44,12 @@ def prepare_maps(
     ``config`` is a :class:`ProjectConfig`, a ``maps.toml`` file or a project folder.
     Model maps go to ``output_dir``; intermediates to ``output_dir/intermediate``; a
     ``manifest.json`` records inputs (with SHA-256), options, tools and map statistics.
+    An elevation map or coordinate system that cannot be used stops it (:mod:`.inputs`).
     """
     cfg = config if isinstance(config, ProjectConfig) else ProjectConfig.load(config, output_dir)
+    errors = check_inputs(cfg).errors
+    if errors:
+        raise InputMapError("; ".join(errors))
     out = Path(output_dir) if output_dir else cfg.output_dir
     out.mkdir(parents=True, exist_ok=True)
     qgis = qgis or QgisProcess()
@@ -60,10 +65,7 @@ def prepare_maps(
             landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment, cfg.strict)
         if recipe.needs_soil:
             soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment, cfg.strict)
-        options = dict(cfg.model_options)
-        if options.get("tables"):
-            options["tables"] = str(cfg.root / Path(options["tables"]).expanduser())
-        table_dirs = [cfg.root / "tables"]
+        options, table_dirs = cfg.recipe_options()
         result = recipe.build(RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs))
     finally:
         if keep_work:

@@ -45,6 +45,7 @@ from . import __version__
 
 SCHEMA = 1
 CONFIG_FILE = "wetspa.json"
+PACKAGE_FOLDERS = ("grids", "tables", "reports")
 MANIFEST = "package.json"
 
 # The grids WetSpa reads (rffm-wetspa docs/io-spec.md, Grids).
@@ -107,6 +108,10 @@ class PackageResult:
     config: dict[str, Any]
     manifest: dict[str, Any]
     files: list[str] = field(default_factory=list)
+    #: What ``force`` left in the folder: files and folders that no package wrote.
+    kept: list[str] = field(default_factory=list)
+    #: Copy of a ``wetspa.json`` that was edited after the last package, if any.
+    config_backup: str | None = None
 
 
 def _sha256(path: Path) -> str:
@@ -139,7 +144,8 @@ def build_package(
 
     ``maps_dir`` and ``forcing_dir`` default to ``[project] output_dir`` and
     ``[forcing] output_dir``; ``output`` to ``[package] output_dir`` (``run``).
-    ``force`` replaces an earlier package in ``output``.
+    ``force`` replaces the files of an earlier package in ``output`` and keeps all others
+    (calibrations, scenario files, model output).
     """
     from .forcing.config import ForcingConfig
     from .forcing.steps import Steps
@@ -188,19 +194,23 @@ def build_package(
     if problems:
         raise PackageError(problems)
 
-    _prepare_output(out, force)
-    (out / "grids").mkdir(parents=True)
-    (out / "tables").mkdir()
-    (out / "reports").mkdir()
+    kept, backup = _prepare_output(out, force)
+    files: list[str] = []  # what this package writes, for the manifest
+    for folder in PACKAGE_FOLDERS:
+        (out / folder).mkdir(parents=True, exist_ok=True)
     for name, path in grids.items():
         shutil.copyfile(path, out / "grids" / f"{name}.asc")
+        files.append(f"grids/{name}.asc")
     for name in forcing["files"]:
         shutil.copyfile(tables / name, out / "tables" / name)
+        files.append(f"tables/{name}")
     (out / "reports" / "status.json").write_text(json.dumps(status, indent=2) + "\n")
     shutil.copyfile(tables / "forcing.json", out / "reports" / "forcing.json")
+    files += ["reports/status.json", "reports/forcing.json"]
     qc = forcing["report"].get("qc_report")
     if qc and (tables / qc).exists():
         shutil.copyfile(tables / qc, out / "reports" / qc)
+        files.append(f"reports/{qc}")
 
     config: dict[str, Any] = {
         "title": str(status["project"]["name"]).replace("'", "")[:120] or "wetspa",
@@ -236,7 +246,7 @@ def build_package(
         ]
     (out / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
 
-    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    files = sorted({*files, CONFIG_FILE})
     report = forcing["report"]
     manifest = {
         "stage": "package",
@@ -268,7 +278,7 @@ def build_package(
         ],
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
-    return PackageResult(out, config, manifest, files)
+    return PackageResult(out, config, manifest, files, kept, backup)
 
 
 def grids_lattice(grids: dict[str, Path]) -> dict[str, Any]:
@@ -284,14 +294,67 @@ def grids_lattice(grids: dict[str, Path]) -> dict[str, Any]:
     }
 
 
-def _prepare_output(out: Path, force: bool) -> None:
-    if out.exists() and any(out.iterdir()):
-        if not force:
-            raise PackageError([f"{out} is not empty (use --force to replace a package)"])
-        if not (out / MANIFEST).exists():
-            raise PackageError([f"{out} is not empty and holds no {MANIFEST}; not replacing it"])
-        shutil.rmtree(out)
+def _prepare_output(out: Path, force: bool) -> tuple[list[str], str | None]:
+    """An output folder without the files of an earlier package.
+
+    Only files that the earlier ``package.json`` lists are removed. Returns what stays in the
+    folder and the name of the copy of an edited ``wetspa.json``. The old manifest stays
+    until the new one replaces it, so a run that stops halfway can be repeated.
+    """
     out.mkdir(parents=True, exist_ok=True)
+    if not any(out.iterdir()):
+        return [], None
+    if not force:
+        raise PackageError(
+            [
+                f"{out} is not empty (--force replaces the package in it and keeps other "
+                "files, such as calibrations)"
+            ]
+        )
+    if not (out / MANIFEST).exists():
+        raise PackageError([f"{out} is not empty and holds no {MANIFEST}; not replacing it"])
+    try:
+        manifest = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+        old = {str(e["path"]): e.get("sha256") for e in manifest["files"]}
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PackageError(
+            [f"{out / MANIFEST} cannot be read ({exc!r}); not replacing it"]
+        ) from exc
+
+    backup = None
+    config = out / CONFIG_FILE
+    if config.is_file() and _sha256(config) != old.get(CONFIG_FILE):
+        backup = _free_name(out, f"{CONFIG_FILE}.bak")
+        shutil.copyfile(config, out / backup)
+    root = out.resolve()
+    for name in old:
+        path = out / name
+        if path.resolve().is_relative_to(root):  # never outside the package folder
+            path.unlink(missing_ok=True)
+    return _others(out, {MANIFEST, CONFIG_FILE, backup}), backup
+
+
+def _free_name(folder: Path, name: str) -> str:
+    """``name``, or ``name.2``, ``name.3``, ... when it is taken in ``folder``."""
+    out, n = name, 1
+    while (folder / out).exists():
+        n += 1
+        out = f"{name}.{n}"
+    return out
+
+
+def _others(out: Path, own: set[str | None]) -> list[str]:
+    """Entries of ``out`` besides ``own``: folders end in ``/``; files in a package folder
+    are named one by one."""
+    names: list[str] = []
+    for path in sorted(out.iterdir()):
+        if path.name in own:
+            continue
+        if path.name in PACKAGE_FOLDERS and path.is_dir():
+            names += [f"{path.name}/{p.name}{'/' if p.is_dir() else ''}" for p in path.iterdir()]
+        else:
+            names.append(path.name + ("/" if path.is_dir() else ""))
+    return sorted(names)
 
 
 def _check_grids(maps: Path, problems: list[str]) -> dict[str, Path]:

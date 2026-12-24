@@ -7,6 +7,7 @@ A project folder holds the base maps, station layers and a TOML file::
     description = "..."         # optional
     model = "wetspa"            # recipe; "none" for the terrain maps only
     crs = "EPSG:32631"          # EPSG code of the model grid (rffm-maps status requires it)
+    vertical_datum = "EGM2008"  # optional note, copied to status.json; not used to compute
     dt_hours = 24               # model time step; [forcing] dt_hours defaults to it
     strict = false              # true: fail on a map off the elevation grid, never resample
 
@@ -94,6 +95,14 @@ class ProjectConfig:
     subbasin_id_field: str | None = None
     description: str | None = None
     dt_hours: int | None = None
+
+    def recipe_options(self) -> tuple[dict[str, Any], list[Path]]:
+        """The model options with an absolute ``tables`` folder, and the project's own
+        table folders."""
+        options = dict(self.model_options)
+        if options.get("tables"):
+            options["tables"] = str(self.root / Path(options["tables"]).expanduser())
+        return options, [self.root / "tables"]
 
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ProjectConfig:

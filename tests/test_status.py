@@ -55,6 +55,7 @@ def test_synthetic_project_is_ready(tmp_path, capsys):
         "description": "Synthetic 60 x 80 basin, January 2001, for tests and CI",
         "crs": "EPSG:32631",
         "dt_hours": 24,
+        "vertical_datum": None,
         "model": "wetspa",
     }
     layers = {g["name"]: g for g in status["grids"]["layers"]}

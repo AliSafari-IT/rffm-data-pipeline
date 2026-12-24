@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
+import numpy as np
+
 from ..grid import Grid
 from ..terrain import TerrainMaps
 
@@ -37,6 +39,16 @@ class Recipe:
     maps: ClassVar[tuple[str, ...]] = ()
     needs_landuse: ClassVar[bool] = False
     needs_soil: ClassVar[bool] = False
+
+    def unknown_classes(
+        self,
+        landuse: np.ndarray | None,
+        soil: np.ndarray | None,
+        options: dict[str, Any],
+        table_dirs: list[Path],
+    ) -> list[str]:
+        """A message per lookup table that lacks numbers of the class maps (NaN: no data)."""
+        return []
 
     def build(self, inputs: RecipeInputs) -> RecipeOutput:  # pragma: no cover - interface
         raise NotImplementedError
