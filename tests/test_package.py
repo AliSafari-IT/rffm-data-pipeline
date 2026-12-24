@@ -180,6 +180,64 @@ location = [500915.0, 4502000.0]
         build_package(project, other, force=True)
 
 
+def test_force_keeps_what_the_package_did_not_write(project, tmp_path, capsys):
+    run = tmp_path / "run"
+    build_package(project, run)
+    mine = {
+        "calibrations/x/report.md": "hours of work",
+        "scenario-wet.json": "{}",
+        "output/run.json": "{}",
+        "grids/notes.txt": "my note",
+    }
+    for name, text in mine.items():
+        (run / name).parent.mkdir(parents=True, exist_ok=True)
+        (run / name).write_text(text)
+
+    (project / "maps" / "moisture.asc").unlink()  # an optional grid of the old package
+    assert main(["package", str(project), "-o", str(run), "--force"]) == 0
+    out = capsys.readouterr().out
+    assert "kept in the folder: calibrations/, grids/notes.txt, output/, scenario-wet.json" in out
+    assert "belong to the old data" in out
+    assert {name: (run / name).read_text() for name in mine} == mine
+    assert not (run / "grids" / "moisture.asc").exists()
+    assert not (run / "wetspa.json.bak").exists()  # it was not edited
+    # The manifest lists the package only, so a second --force keeps them too.
+    paths = {f["path"] for f in json.loads((run / "package.json").read_text())["files"]}
+    assert not paths & set(mine)
+    assert verify_package(run) == []
+    build_package(project, run, force=True)
+    assert {name: (run / name).read_text() for name in mine} == mine
+
+
+def test_force_keeps_a_copy_of_an_edited_config(project, tmp_path):
+    run = tmp_path / "run"
+    build_package(project, run)
+    for n, name in enumerate(("wetspa.json.bak", "wetspa.json.bak.2")):
+        config = json.loads((run / "wetspa.json").read_text())
+        config["title"] = f"edited {n}"
+        (run / "wetspa.json").write_text(json.dumps(config))
+        result = build_package(project, run, force=True)
+        assert result.config_backup == name
+        assert json.loads((run / name).read_text())["title"] == f"edited {n}"
+        assert json.loads((run / "wetspa.json").read_text())["title"] == "synthetic"
+
+
+def test_force_never_removes_files_outside_the_folder(project, tmp_path):
+    run = tmp_path / "run"
+    build_package(project, run)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    manifest = json.loads((run / "package.json").read_text())
+    manifest["files"].append({"path": "../outside.txt", "sha256": ""})
+    (run / "package.json").write_text(json.dumps(manifest))
+    build_package(project, run, force=True)
+    assert outside.read_text() == "x"
+
+    (run / "package.json").write_text("{}")
+    with pytest.raises(PackageError, match="cannot be read"):
+        build_package(project, run, force=True)
+
+
 def test_package_refuses_incomplete_projects(project, tmp_path, capsys):
     run = tmp_path / "run"
     (project / "maps" / "t0_s.asc").unlink()
