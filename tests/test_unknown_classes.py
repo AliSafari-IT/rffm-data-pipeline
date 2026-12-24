@@ -18,7 +18,7 @@ from rffm_data_pipeline.maps.synthetic import write_basin
 from rffm_data_pipeline.maps.tables import TableError, number_ranges
 from rffm_data_pipeline.status import project_status
 
-ADVICE = "Translate the map first, or add rows to your own tables"
+ADVICE = "Translate the map first ([translate] in maps.toml), or add rows to your own tables"
 
 
 @pytest.fixture

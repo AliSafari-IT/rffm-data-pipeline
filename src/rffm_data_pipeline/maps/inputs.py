@@ -22,6 +22,7 @@ from .check import _catchment_mask, _same_crs, read_layer_header
 from .config import ProjectConfig
 from .grid import Grid, Lattice, read_ascii
 from .recipes import get_recipe
+from .translate import translate_maps
 
 #: Spellings of the metre as a raster's unit.
 METRES = {"m", "metre", "metres", "meter", "meters"}
@@ -151,7 +152,8 @@ def _check_elevation(path: Path, wkt: str | None, out: InputCheck) -> None:
 
 
 def check_classes(cfg: ProjectConfig) -> list[Finding]:
-    """Land-use and soil numbers that the tables of the project's model do not know.
+    """Land-use and soil numbers that the tables of the project's model do not know, after
+    the translation of the project (``[translate]``).
 
     Only cells inside the catchment count, and then an unknown number is an error. Before
     ``prepare`` the catchment is not known: the whole elevation map counts, as a warning.
@@ -183,8 +185,9 @@ def check_classes(cfg: ProjectConfig) -> list[Finding]:
         except RuntimeError:  # no GDAL: the map as it is, which may reach beyond the basin
             classes[name] = grid.data
             level, where = "warning", " (counted in the whole map)"
+    classes, messages = translate_maps(classes, cfg.translations())
     options, table_dirs = cfg.recipe_options()
-    messages = recipe.unknown_classes(classes["landuse"], classes["soil"], options, table_dirs)
+    messages += recipe.unknown_classes(classes["landuse"], classes["soil"], options, table_dirs)
     return [Finding(level, "grids", message + where) for message in messages]
 
 

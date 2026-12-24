@@ -19,7 +19,9 @@ from .grid import Grid, describe_lattice, write_ascii
 from .inputs import InputMapError, check_inputs
 from .qgis import QgisProcess, Runner
 from .recipes import RecipeInputs, RecipeOutput, get_recipe
+from .tables import TableError
 from .terrain import TerrainMaps, load_base_map, run_terrain
+from .translate import Translation, translate_maps
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +52,7 @@ def prepare_maps(
     errors = check_inputs(cfg).errors
     if errors:
         raise InputMapError("; ".join(errors))
+    translations = cfg.translations()  # a wrong table stops before the long steps
     out = Path(output_dir) if output_dir else cfg.output_dir
     out.mkdir(parents=True, exist_ok=True)
     qgis = qgis or QgisProcess()
@@ -65,6 +68,7 @@ def prepare_maps(
             landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment, cfg.strict)
         if recipe.needs_soil:
             soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment, cfg.strict)
+        landuse, soil = translated(landuse, soil, terrain.mask, translations)
         options, table_dirs = cfg.recipe_options()
         result = recipe.build(RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs))
     finally:
@@ -105,6 +109,10 @@ def prepare_maps(
         },
         "model_options": cfg.model_options,
         "tables": result.tables,
+        "translations": {
+            key: {"table": t.name, "source": t.source, "numbers": t.numbers}
+            for key, t in translations.items()
+        },
         "alignment": alignment,
         "notes": terrain.notes + result.notes,
         "maps": {name: _stats(grid) for name, grid in result.maps.items()},
@@ -112,6 +120,30 @@ def prepare_maps(
     manifest_path = out / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n")
     return PrepareResult(out, written, inter, manifest_path, terrain)
+
+
+def translated(
+    landuse: Grid | None,
+    soil: Grid | None,
+    mask: np.ndarray,
+    translations: dict[str, Translation],
+) -> tuple[Grid | None, Grid | None]:
+    """The class maps in the numbers of the model; a number inside ``mask`` that a
+    translation table lacks is an error."""
+    if not translations:
+        return landuse, soil
+    grids = {"landuse": landuse, "soil": soil}
+    inside = {
+        key: None if grid is None else np.where(mask, grid.as_float(), np.nan)
+        for key, grid in grids.items()
+    }
+    maps, messages = translate_maps(inside, translations)
+    if messages:
+        raise TableError("; ".join(messages))
+    for key in translations:
+        if grids[key] is not None:
+            grids[key] = Grid(maps[key], grids[key].lattice)
+    return grids["landuse"], grids["soil"]
 
 
 def write_maps(out: Path, result: RecipeOutput) -> tuple[dict[str, Path], dict[str, Path]]:

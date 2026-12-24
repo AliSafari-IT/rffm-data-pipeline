@@ -1,0 +1,48 @@
+# CORINE Land Cover, the raster download, where the cells hold 1 to 44 instead of the codes -> IGBP
+# Columns: from (number in the map), to (land-use number of the model, IGBP; empty: no data), name.
+from,to,name
+1,13,111 Continuous urban fabric
+2,13,112 Discontinuous urban fabric
+3,13,121 Industrial or commercial units
+4,13,122 Road and rail networks and associated land
+5,13,123 Port areas
+6,13,124 Airports
+7,16,131 Mineral extraction sites
+8,16,132 Dump sites
+9,13,133 Construction sites
+10,10,141 Green urban areas
+11,10,142 Sport and leisure facilities
+12,12,211 Non-irrigated arable land
+13,12,212 Permanently irrigated land
+14,12,213 Rice fields
+15,12,221 Vineyards
+16,12,222 Fruit trees and berry plantations
+17,12,223 Olive groves
+18,10,231 Pastures
+19,12,241 Annual crops associated with permanent crops
+20,14,242 Complex cultivation patterns
+21,14,243 Agriculture with significant areas of natural vegetation
+22,8,244 Agro-forestry areas
+23,4,311 Broad-leaved forest
+24,1,312 Coniferous forest
+25,5,313 Mixed forest
+26,10,321 Natural grasslands
+27,7,322 Moors and heathland
+28,6,323 Sclerophyllous vegetation
+29,8,324 Transitional woodland-shrub
+30,16,331 Beaches - dunes - sands
+31,16,332 Bare rocks
+32,16,333 Sparsely vegetated areas
+33,16,334 Burnt areas
+34,15,335 Glaciers and perpetual snow
+35,11,411 Inland marshes
+36,11,412 Peat bogs
+37,11,421 Salt marshes
+38,11,422 Salines
+39,16,423 Intertidal flats
+40,17,511 Water courses
+41,17,512 Water bodies
+42,17,521 Coastal lagoons
+43,17,522 Estuaries
+44,17,523 Sea and ocean
+48,,No data

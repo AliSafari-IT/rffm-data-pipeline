@@ -23,6 +23,10 @@ A project folder holds the base maps, station layers and a TOML file::
     p = "stations/precip.geojson"
     e = "stations/pet.geojson"
 
+    [translate]                 # optional: other class numbers than the model's
+    landuse = "corine"          # a ready table (.translate.READY)
+    soil = "tables/soil.csv"    # or an own table: from, to, name
+
     [terrain]
     stream_threshold = 100      # cells
     subcatchment_threshold = 5000
@@ -39,6 +43,8 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+from .translate import Translation, load_translation
 
 
 class ConfigError(ValueError):
@@ -95,6 +101,12 @@ class ProjectConfig:
     subbasin_id_field: str | None = None
     description: str | None = None
     dt_hours: int | None = None
+    # Map ("landuse", "soil") -> name or path of its translation table.
+    translate: dict[str, str] = field(default_factory=dict)
+
+    def translations(self) -> dict[str, Translation]:
+        """The translation tables of the project, by map."""
+        return {key: load_translation(name, self.root) for key, name in self.translate.items()}
 
     def recipe_options(self) -> tuple[dict[str, Any], list[Path]]:
         """The model options with an absolute ``tables`` folder, and the project's own
@@ -156,6 +168,7 @@ class ProjectConfig:
             subbasin_id_field=inputs.get("subbasin_id_field"),
             description=project.get("description"),
             dt_hours=dt_hours(project.get("dt_hours"), "project.dt_hours"),
+            translate=translate_section(raw),
         )
 
 
@@ -166,6 +179,20 @@ def dt_hours(value: Any, key: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ConfigError(f"{key} must be a whole number of hours >= 1")
     return value
+
+
+def translate_section(raw: dict[str, Any]) -> dict[str, str]:
+    """``[translate]``: the table per map, as written."""
+    section = raw.get("translate", {})
+    if not isinstance(section, dict):
+        raise ConfigError("[translate] must be a section with landuse and/or soil")
+    unknown = set(section) - {"landuse", "soil"}
+    if unknown:
+        raise ConfigError(f"[translate] unknown keys: {', '.join(sorted(unknown))}")
+    for key, value in section.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"[translate] {key} must be the name or the path of a table")
+    return dict(section)
 
 
 def _bool(value: Any, key: str) -> bool:

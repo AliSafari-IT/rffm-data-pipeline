@@ -1,0 +1,47 @@
+# CORINE Land Cover, maps that hold the class codes 111 to 523 -> IGBP
+# Columns: from (number in the map), to (land-use number of the model, IGBP; empty: no data), name.
+from,to,name
+111,13,Continuous urban fabric
+112,13,Discontinuous urban fabric
+121,13,Industrial or commercial units
+122,13,Road and rail networks and associated land
+123,13,Port areas
+124,13,Airports
+131,16,Mineral extraction sites
+132,16,Dump sites
+133,13,Construction sites
+141,10,Green urban areas
+142,10,Sport and leisure facilities
+211,12,Non-irrigated arable land
+212,12,Permanently irrigated land
+213,12,Rice fields
+221,12,Vineyards
+222,12,Fruit trees and berry plantations
+223,12,Olive groves
+231,10,Pastures
+241,12,Annual crops associated with permanent crops
+242,14,Complex cultivation patterns
+243,14,Agriculture with significant areas of natural vegetation
+244,8,Agro-forestry areas
+311,4,Broad-leaved forest
+312,1,Coniferous forest
+313,5,Mixed forest
+321,10,Natural grasslands
+322,7,Moors and heathland
+323,6,Sclerophyllous vegetation
+324,8,Transitional woodland-shrub
+331,16,Beaches - dunes - sands
+332,16,Bare rocks
+333,16,Sparsely vegetated areas
+334,16,Burnt areas
+335,15,Glaciers and perpetual snow
+411,11,Inland marshes
+412,11,Peat bogs
+421,11,Salt marshes
+422,11,Salines
+423,16,Intertidal flats
+511,17,Water courses
+512,17,Water bodies
+521,17,Coastal lagoons
+522,17,Estuaries
+523,17,Sea and ocean

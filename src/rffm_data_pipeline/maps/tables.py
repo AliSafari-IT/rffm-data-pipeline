@@ -15,6 +15,9 @@ import numpy as np
 
 Row = dict[str, float | str]
 
+#: Unknown class numbers named in one message.
+UNKNOWN_LISTED = 10
+
 
 class TableError(ValueError):
     """A lookup table is missing, unreadable or lacks a column."""
@@ -110,6 +113,23 @@ def number_ranges(numbers: Iterable[int]) -> str:
         else:
             runs.append([n, n])
     return ", ".join(str(a) if a == b else f"{a} to {b}" for a, b in runs)
+
+
+def unknown_message(
+    what: str, numbers: np.ndarray, table: str, known: set[int], advice: str
+) -> list[str]:
+    """One message on the ``numbers`` that ``table`` does not know, most cells first, or none."""
+    lost = missing_classes(numbers, known)
+    if not lost:
+        return []
+    listed = sorted(lost.items(), key=lambda item: -item[1])
+    text = ", ".join(f"{n} ({c:,} cell{'s' * (c != 1)})" for n, c in listed[:UNKNOWN_LISTED])
+    if len(listed) > UNKNOWN_LISTED:
+        text += f" and {len(listed) - UNKNOWN_LISTED} more"
+    count = "1 number is" if len(lost) == 1 else f"{len(lost)} numbers are"
+    return [
+        f"{what}: {count} not in {table}: {text}. Known numbers: {number_ranges(known)}. {advice}"
+    ]
 
 
 def reclass(classes: np.ndarray, table: dict[int, float], valid: np.ndarray) -> np.ndarray:
