@@ -190,14 +190,6 @@ def _transformer(dst: str):
     return lambda lon, lat: tuple(ct.TransformPoint(float(lon), float(lat))[:2])
 
 
-def _write_aaigrid(gdal, src, dest: Path, decimals: int | None = None) -> None:
-    opts = [f"DECIMAL_PRECISION={decimals}"] if decimals is not None else []
-    gdal.Translate(str(dest), src, format="AAIGrid", creationOptions=opts)
-    aux = dest.with_name(dest.name + ".aux.xml")
-    if aux.exists():
-        aux.unlink()
-
-
 def build_project(
     gauge: str,
     output: str | Path,
@@ -215,6 +207,7 @@ def build_project(
     pet: str = "fws",
 ) -> dict:
     """Write the project folder of a DMIP2 parent basin; see the module docstring."""
+    from ..maps.elevation import warp_elevation, write_asc
     from ..maps.gdalio import _gdal
     from .soils import convert_soil
 
@@ -248,23 +241,13 @@ def build_project(
     tiles = sorted(dem_dir.glob("USGS_1_*.tif"))
     if not tiles:
         raise ProjectError(f"{dem_dir}: no 3DEP tiles (rffm-maps dmip2 dem)")
-    dem_vrt = gdal.BuildVRT(str(out / "data" / "dem.vrt"), [str(t) for t in tiles])
-    common = dict(
-        dstSRS=crs,
-        outputBounds=bbox,
-        outputBoundsSRS="EPSG:4326",
-        xRes=cell,
-        yRes=cell,
-        targetAlignedPixels=True,
-        dstNodata=-9999,
+    dem = warp_elevation(
+        tiles, crs, cell, "average", outputBounds=bbox, outputBoundsSRS="EPSG:4326"
     )
-    dem = gdal.Warp("", dem_vrt, format="MEM", resampleAlg="average", **common)
-    dem_vrt = None
-    (out / "data" / "dem.vrt").unlink()
     band = dem.GetRasterBand(1).ReadAsArray()
     if not np.any(band > -9999):
         raise ProjectError("the DEM tiles do not cover the basin (rffm-maps dmip2 dem)")
-    _write_aaigrid(gdal, dem, out / "data" / "elevation.asc", decimals=2)
+    write_asc(dem, out / "data" / "elevation.asc", decimals=2)
     gt, nx, ny = dem.GetGeoTransform(), dem.RasterXSize, dem.RasterYSize
     grid_bounds = (gt[0], gt[3] + gt[5] * ny, gt[0] + gt[1] * nx, gt[3])
     dem = None
@@ -288,7 +271,7 @@ def build_project(
     lu.SetProjection(lc.GetProjection())
     lu.GetRasterBand(1).WriteArray(igbp)
     lu.GetRasterBand(1).SetNoDataValue(-9999)
-    _write_aaigrid(gdal, lu, out / "data" / "landuse.asc")
+    write_asc(lu, out / "data" / "landuse.asc")
     lc = lc_vrt = lu = None
     values, counts = np.unique(igbp[igbp > 0], return_counts=True)
     lu_counts = {int(k): int(v) for k, v in zip(values, counts, strict=True)}
@@ -300,7 +283,7 @@ def build_project(
     hrap_soil = out / "data" / "soil_hrap.asc"
     soil_report = convert_soil(soil, hrap_soil, window)
     so = gdal.Warp("", str(hrap_soil), resampleAlg="near", **on_grid)
-    _write_aaigrid(gdal, so, out / "data" / "soil.asc")
+    write_asc(so, out / "data" / "soil.asc")
     so = None
     for p in out.joinpath("data").glob("soil_hrap.*"):
         p.unlink()
