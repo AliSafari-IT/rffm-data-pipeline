@@ -11,7 +11,7 @@ Project (NWS Office of Water Prediction) for the Oklahoma basins and writes them
 raw formats this pipeline already takes: series CSV and station layers for
 [`rffm-maps forcing`](forcing.md), ESRI ASCII grids for
 [`rffm-maps prepare`](map-preparation.md). Those two stages then produce the WetSpa
-inputs of rffm-wetspa `docs/io-spec.md`. Basins, gauges and periods are in
+inputs of rffm-wetspa (WetSpa docs, `io-spec.md`). Basins, gauges and periods are in
 [data-inventory.md](data-inventory.md#test-basin-dmip2-oklahoma).
 
 ```
@@ -193,7 +193,7 @@ texture. Share of each basin, %:
 | clay | 3 | 4 | 2 | 1 | 13 |
 | other | 9 | 11 | 18 | 5 | 33 |
 
-What the soil map changes in the WetSpa scores is in `docs/dmip2.md` of rffm-wetspa.
+What the soil map changes in the WetSpa scores is in `dmip2.md` of the WetSpa docs.
 STATSGO stays the soil map of the test basins stored there.
 
 **Results (December 2026, 1995-10-01 to 2006-09-30, 96 432 hours).** AORC: no

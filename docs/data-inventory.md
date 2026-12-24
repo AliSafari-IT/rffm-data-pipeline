@@ -6,7 +6,7 @@ resolution, period, licence and access, and whether the pipeline can already tur
 into model inputs. The last section lists the gaps.
 
 The WetSpa inputs themselves (grids, station tables, configuration) are specified in
-rffm-wetspa [`docs/io-spec.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/io-spec.md).
+rffm-wetspa [`io-spec.md`](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/io-spec.md).
 Map preparation is described in [map-preparation.md](map-preparation.md) and the station
 tables in [forcing.md](forcing.md).
 
@@ -53,7 +53,7 @@ Status codes used below:
 A real catchment with an existing ArcView WetSpa project. The data are private and are
 never committed. The regressions mount them read-only
 (`scripts/regress-project1.sh`, `regression/forcing_project1.py`). Grid and period
-details are from rffm-wetspa [`docs/benchmarks.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/benchmarks.md).
+details are from rffm-wetspa [`benchmarks.md`](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/benchmarks.md).
 
 | Dataset | Source | Resolution | Period | Licence / access | Status |
 |---|---|---|---|---|---|
@@ -80,7 +80,7 @@ Notes:
 
 The second Distributed Model Intercomparison Project (NWS Office of Water Prediction)
 basins in Oklahoma, Arkansas and Missouri. This is the testbed of Ali's thesis and
-papers (rffm-wetspa [`docs/science-roadmap.md`](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/science-roadmap.md),
+papers (rffm-wetspa [`science-roadmap.md`](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/science-roadmap.md),
 package 8). Data index: <https://www.weather.gov/owp/oh_hrl_dmip_2_data_link>. Basins,
 gauges and periods are from the
 [DMIP 2 modelling instructions for the Oklahoma basins](https://www.weather.gov/media/owp/oh/hrl/docs/ok_modeling_instructions.pdf).
