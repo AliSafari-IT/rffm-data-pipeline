@@ -65,10 +65,7 @@ def prepare_maps(
             landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment, cfg.strict)
         if recipe.needs_soil:
             soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment, cfg.strict)
-        options = dict(cfg.model_options)
-        if options.get("tables"):
-            options["tables"] = str(cfg.root / Path(options["tables"]).expanduser())
-        table_dirs = [cfg.root / "tables"]
+        options, table_dirs = cfg.recipe_options()
         result = recipe.build(RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs))
     finally:
         if keep_work:

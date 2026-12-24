@@ -56,6 +56,9 @@ TABLE_NAMES = (
     "radius",
 )
 
+#: Unknown class numbers named in one message.
+UNKNOWN_LISTED = 10
+
 SOIL_MAPS = {
     # map: (column, divisor)
     "conductivity": ("ks", 100.0001),
@@ -102,6 +105,39 @@ class WetSpa(Recipe):
     needs_landuse = True
     needs_soil = True
 
+    def unknown_classes(
+        self,
+        landuse: np.ndarray | None,
+        soil: np.ndarray | None,
+        options: dict[str, Any],
+        table_dirs: list[Path],
+    ) -> list[str]:
+        """Numbers without a row in the tables: their cells would get no value in the maps."""
+        tabs, _ = _project_tables(merge_options(options), table_dirs)
+        found = []
+        known_soil = set(tables.mapping(tabs["soil_remap"], "soiltype", "ks"))
+        known_landuse = set(tables.mapping(tabs["landuse_remap"], "category", "root"))
+        group = tables.mapping(tabs["landuse_reclass"], "frmcover", "outcover")
+        if landuse is not None:
+            numbers = _classes(landuse)
+            found += _unknown("landuse", numbers, "landuse_remap", known_landuse)
+            rest = numbers[np.isin(numbers, list(known_landuse))]
+            found += _unknown("landuse", rest, "landuse_reclass", set(group))
+        if soil is not None:
+            found += _unknown("soil", _classes(soil), "soil_remap", known_soil)
+        if landuse is None or soil is None or landuse.shape != soil.shape:
+            return found
+        # Runoff and depression need a row per pair: landuse_group * 100 + soil.
+        both = ~np.isnan(landuse) & ~np.isnan(soil)
+        lu, so = landuse[both].astype(np.int64), soil[both].astype(np.int64)
+        both = np.isin(lu, list(known_landuse & set(group))) & np.isin(so, list(known_soil))
+        index = tables.reclass(lu[both], group, np.ones(int(both.sum()), dtype=bool)) * 100
+        index = index.astype(np.int64) + so[both]
+        for name, column in (("runoff_coefficient", "runoff"), ("depression", "d_max")):
+            known = set(tables.mapping(tabs[name], "index", column))
+            found += _unknown("land-use group x 100 + soil", index, name, known)
+        return found
+
     def build(self, inputs: RecipeInputs) -> RecipeOutput:
         opts = merge_options(inputs.options)
         t = inputs.terrain
@@ -114,10 +150,15 @@ class WetSpa(Recipe):
         landuse = np.where(landuse_valid, np.nan_to_num(inputs.landuse.data), 0).astype(np.int64)
         soil = np.where(soil_valid, np.nan_to_num(inputs.soil.data), 0).astype(np.int64)
 
-        search = [Path(p) for p in inputs.table_dirs]
-        if opts["tables"]:
-            search.insert(0, Path(opts["tables"]))
-        tabs, used = load_tables(search)
+        unknown = self.unknown_classes(
+            np.where(mask, inputs.landuse.as_float(), np.nan),
+            np.where(mask, inputs.soil.as_float(), np.nan),
+            inputs.options,
+            inputs.table_dirs,
+        )
+        if unknown:
+            raise tables.TableError("; ".join(unknown))
+        tabs, used = _project_tables(opts, inputs.table_dirs)
 
         generic = terrain_maps(t)
         maps: dict[str, Grid] = {k: generic[k] for k in ("elevation", "mask", "slope")}
@@ -200,6 +241,34 @@ def _optional(opts: dict[str, Any], table: dict[str, tuple[str, float]]):
     if unknown:
         raise ValueError(f"[wetspa] unknown optional maps: {', '.join(sorted(unknown))}")
     return {k: v for k, v in table.items() if k in wanted}
+
+
+def _project_tables(opts: dict[str, Any], table_dirs: list[Path]):
+    """:func:`load_tables` with ``[wetspa] tables`` before the project's own folders."""
+    search = [Path(p) for p in table_dirs]
+    if opts["tables"]:
+        search.insert(0, Path(opts["tables"]))
+    return load_tables(search)
+
+
+def _classes(values: np.ndarray) -> np.ndarray:
+    return values[~np.isnan(values)].astype(np.int64)
+
+
+def _unknown(what: str, numbers: np.ndarray, table: str, known: set[int]) -> list[str]:
+    """A message on the ``numbers`` that ``table`` does not know, most cells first."""
+    lost = tables.missing_classes(numbers, known)
+    if not lost:
+        return []
+    listed = sorted(lost.items(), key=lambda item: -item[1])
+    text = ", ".join(f"{n} ({c:,} cell{'s' * (c != 1)})" for n, c in listed[:UNKNOWN_LISTED])
+    if len(listed) > UNKNOWN_LISTED:
+        text += f" and {len(listed) - UNKNOWN_LISTED} more"
+    count = "1 number is" if len(lost) == 1 else f"{len(lost)} numbers are"
+    return [
+        f"{what}: {count} not in the table {table}: {text}. Known numbers: "
+        f"{tables.number_ranges(known)}. Translate the map first, or add rows to your own tables"
+    ]
 
 
 def load_tables(search: list[Path]) -> tuple[dict[str, list[tables.Row]], dict[str, str]]:

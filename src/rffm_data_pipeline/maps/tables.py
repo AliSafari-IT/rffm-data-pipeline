@@ -94,6 +94,24 @@ def mapping(rows: list[Row], key: str, value: str) -> dict[int, float]:
     return {int(k): float(v) for k, v in zip(column(rows, key), column(rows, value), strict=True)}
 
 
+def missing_classes(classes: np.ndarray, known: Iterable[int]) -> dict[int, int]:
+    """``{number: cells}`` of the numbers in ``classes`` that are not ``known``."""
+    numbers, cells = np.unique(classes, return_counts=True)
+    lost = ~np.isin(numbers, np.array(sorted(known), dtype=np.int64))
+    return dict(zip(numbers[lost].tolist(), cells[lost].tolist(), strict=True))
+
+
+def number_ranges(numbers: Iterable[int]) -> str:
+    """``1 to 12, 14`` for the numbers 1..12 and 14."""
+    runs: list[list[int]] = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a} to {b}" for a, b in runs)
+
+
 def reclass(classes: np.ndarray, table: dict[int, float], valid: np.ndarray) -> np.ndarray:
     """Map integer classes through ``table``; classes not in it become NaN (ESRI NODATA)."""
     out = np.full(classes.shape, np.nan)

@@ -4,7 +4,8 @@
 asks whether they can mean what the tools take them for:
 
 - the **elevation map** holds real elevations in metres, not a picture of the relief;
-- the **coordinate system** is projected, in metres, so that slope and area are right.
+- the **coordinate system** is projected, in metres, so that slope and area are right;
+- every **land-use and soil number** is in the lookup tables of the model recipe.
 
 ``rffm-maps status`` reports all findings; ``rffm-maps prepare`` stops on the errors.
 """
@@ -15,9 +16,12 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .check import _same_crs, read_layer_header
+import numpy as np
+
+from .check import _catchment_mask, _same_crs, read_layer_header
 from .config import ProjectConfig
 from .grid import Grid, Lattice, read_ascii
+from .recipes import get_recipe
 
 #: Spellings of the metre as a raster's unit.
 METRES = {"m", "metre", "metres", "meter", "meters"}
@@ -144,6 +148,44 @@ def _check_elevation(path: Path, wkt: str | None, out: InputCheck) -> None:
     info.min, info.max = float(values.min()), float(values.max())
     if info.min == info.max:
         out.add("error", "grids", f"elevation: all cells have the same value ({info.min:g})")
+
+
+def check_classes(cfg: ProjectConfig) -> list[Finding]:
+    """Land-use and soil numbers that the tables of the project's model do not know.
+
+    Only cells inside the catchment count, and then an unknown number is an error. Before
+    ``prepare`` the catchment is not known: the whole elevation map counts, as a warning.
+    ``prepare`` itself checks its own catchment (the recipe's ``build``).
+    """
+    recipe = get_recipe(cfg.model)
+    paths = {
+        "landuse": cfg.landuse if recipe.needs_landuse else None,
+        "soil": cfg.soil if recipe.needs_soil else None,
+    }
+    paths = {name: p for name, p in paths.items() if p is not None and p.exists()}
+    if not paths or not cfg.elevation.exists():
+        return []
+    dem = _load(cfg.elevation)
+    mask, source = _catchment_mask(dem, cfg.output_dir)
+    level = "error" if source.startswith("prepared mask") else "warning"
+    where = "" if level == "error" else " (counted in the whole elevation map)"
+    classes: dict[str, np.ndarray | None] = {"landuse": None, "soil": None}
+    for name, path in paths.items():
+        grid = _load(path)
+        if grid.lattice.same_as(dem.lattice):
+            classes[name] = np.where(mask, grid.data, np.nan)
+            continue
+        try:  # on another grid: as prepare will resample it
+            from .gdalio import warp_to
+
+            data = warp_to(path, dem.lattice, crs_text(cfg.crs), "mode")
+            classes[name] = np.where(mask, data, np.nan)
+        except RuntimeError:  # no GDAL: the map as it is, which may reach beyond the basin
+            classes[name] = grid.data
+            level, where = "warning", " (counted in the whole map)"
+    options, table_dirs = cfg.recipe_options()
+    messages = recipe.unknown_classes(classes["landuse"], classes["soil"], options, table_dirs)
+    return [Finding(level, "grids", message + where) for message in messages]
 
 
 def crs_text(crs: object) -> str | None:

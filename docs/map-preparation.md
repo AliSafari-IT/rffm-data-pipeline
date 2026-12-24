@@ -115,6 +115,13 @@ It reports:
   an error, as it is almost always in another CRS (lon/lat or HRAP metres on a UTM grid).
   A layer that declares its own CRS is projected by `prepare`; with IDW configured that
   is a warning.
+- **land-use and soil numbers**: every number must have a row in the lookup tables that the
+  project uses (its own, or the defaults: land use 1 to 17, soil 1 to 12). A cell with another
+  number would get no value, and the model would leave it out. The message lists the numbers
+  and their cells. It is an error when `prepare` has made the `mask` of the basin, and only
+  cells inside it count. Before that it is a warning for the whole elevation map. `prepare`
+  stops with the same message. Translate the map first (CORINE, for example, uses 311 for
+  broad-leaved forest), or add rows to your own tables (`rffm-maps tables`, `[wetspa] tables`).
 - **forcing**: per table (P, PET, T) the series present, QC passed (no QC warning or
   suspect value), step values missing and filled, and gaps left; per gauge (Q) missing
   steps and the water balance (P, Q, Q/P over the period, see [forcing](forcing.md)).

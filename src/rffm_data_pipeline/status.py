@@ -4,10 +4,10 @@ One pass over a project's ``maps.toml`` that answers, without writing any map or
 
 - **project**: the ``[project]`` manifest (``name``, ``crs`` as an EPSG code, ``dt_hours``,
   ``description``, ``vertical_datum``);
-- **grids**: whether the elevation map holds real elevations and the coordinate system is in
-  metres (:mod:`.maps.inputs`); each input grid present and on the elevation grid, with
-  its NODATA holes in the catchment (the checks of ``rffm-maps check-grids``), and each
-  station layer present;
+- **grids**: whether the elevation map holds real elevations, the coordinate system is in
+  metres and every land-use and soil number is in the lookup tables (:mod:`.maps.inputs`);
+  each input grid present and on the elevation grid, with its NODATA holes in the catchment
+  (the checks of ``rffm-maps check-grids``), and each station layer present;
 - **forcing**: per table (P, PET, T) the series present, QC passed, step values missing
   and filled, and gaps left; per gauge (Q) the series present, missing steps and the water
   balance;
@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 
 from . import __version__
-from .maps.inputs import InputCheck, check_inputs
+from .maps.inputs import InputCheck, check_classes, check_inputs
 
 SCHEMA = 1
 EPSG = re.compile(r"^EPSG:\d+$", re.IGNORECASE)
@@ -97,6 +97,7 @@ def project_status(project: str | Path) -> dict[str, Any]:
     if cfg is not None:
         inputs = _inputs(cfg, problems)
         out["grids"] = _grids(cfg, root, problems)
+        _classes(cfg, problems)
         out["grids"]["elevation"] = asdict(inputs.elevation) if inputs.elevation else None
         out["stations"] = [
             {"key": key, "path": _rel(p, root), "present": p.exists()}
@@ -121,6 +122,19 @@ def _inputs(cfg, problems: _Problems) -> InputCheck:
     for f in check.findings:
         problems.add(f.level, f.section, f.message)
     return check
+
+
+def _classes(cfg, problems: _Problems) -> None:
+    """Land-use and soil numbers without a row in the lookup tables."""
+    try:
+        findings = check_classes(cfg)
+    except Exception as exc:  # noqa: BLE001 - e.g. a table without a column
+        message = f"land-use and soil numbers not checked: {exc}"
+        if not any(p["level"] == "error" and p["section"] == "grids" for p in problems):
+            problems.add("error", "grids", message)
+        return
+    for f in findings:
+        problems.add(f.level, f.section, f.message)
 
 
 def _station_position(s: dict, cfg, raw: dict, problems: _Problems) -> dict[str, Any]:

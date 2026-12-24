@@ -96,6 +96,14 @@ class ProjectConfig:
     description: str | None = None
     dt_hours: int | None = None
 
+    def recipe_options(self) -> tuple[dict[str, Any], list[Path]]:
+        """The model options with an absolute ``tables`` folder, and the project's own
+        table folders."""
+        options = dict(self.model_options)
+        if options.get("tables"):
+            options["tables"] = str(self.root / Path(options["tables"]).expanduser())
+        return options, [self.root / "tables"]
+
     @classmethod
     def load(cls, path: str | Path, output_dir: str | Path | None = None) -> ProjectConfig:
         path = Path(path)
