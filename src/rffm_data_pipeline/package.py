@@ -87,11 +87,25 @@ GAUGE_NAME = re.compile(r"[^A-Za-z0-9_]")
 
 #: A-priori groundwater recession coefficient per day (rffm_wetspa.parameters, ``kg``).
 KG_PER_DAY = 0.01
+#: A-priori maximum groundwater storage (mm) for steps below a day; the default of WetSpa,
+#: 400 mm, lies above the calibration range of hourly models (rffm_wetspa.parameters).
+G_MAX_BELOW_A_DAY = 250.0
 
 
 def kg_per_step(dt_hours: int, per_day: float = KG_PER_DAY) -> float:
     """``kg`` for a step of ``dt_hours``: exact for a linear reservoir."""
     return 1.0 - (1.0 - per_day) ** (dt_hours / 24.0)
+
+
+def first_values(dt_hours: int) -> dict[str, float]:
+    """Parameters whose first value differs from WetSpa's defaults, which are for a daily step
+    (rffm-wetspa docs/parameterization.md)."""
+    if dt_hours == 24:
+        return {}
+    values = {"kg": kg_per_step(dt_hours)}
+    if dt_hours < 24:
+        values["g_max"] = G_MAX_BELOW_A_DAY
+    return values
 
 
 class PackageError(ValueError):
@@ -231,9 +245,8 @@ def build_package(
             "routing": "river",
         }
     )
-    if fcfg.dt_hours != 24:
-        # WetSpa's default kg is per day; give it per step (rffm-wetspa docs/parameterization.md).
-        config["parameters"] = {"kg": kg_per_step(fcfg.dt_hours)}
+    if parameters := first_values(fcfg.dt_hours):
+        config["parameters"] = parameters
     for key, value in extra.items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
             config[key] = {**config[key], **value}

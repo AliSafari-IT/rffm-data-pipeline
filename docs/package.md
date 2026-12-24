@@ -68,7 +68,7 @@ subbasin = 3                             # or location = [x, y] in the project C
 `runoff_scheme`, `maps`, ...); the paths, `dt_hours` and `gauges` belong to the package.
 WetSpa's defaults hold for parameters left out, except that for a step other than
 24 h the package sets `kg` to the a-priori 0.01 1/day converted to the step,
-`1 − 0.99^(Δt/24)` (rffm-wetspa [parameterization.md](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/parameterization.md)); `config` can still set it.
+`1 − 0.99^(Δt/24)`, and for a step below 24 h `g_max` to 250 mm (rffm-wetspa [parameterization.md](https://github.com/AliSafari-IT/rffm-wetspa/blob/master/docs/parameterization.md)); `config` can still set it.
 
 Without `subbasin` or `location`, the first gauge sits on the subbasin of the catchment
 outlet: the catchment cell with the smallest `t0_h`. Its table is also
