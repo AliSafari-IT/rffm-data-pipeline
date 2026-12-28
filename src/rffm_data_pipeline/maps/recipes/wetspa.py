@@ -42,7 +42,8 @@ from typing import Any
 import numpy as np
 
 from .. import d8, tables
-from ..grid import Grid
+from ..grid import Grid, Lattice
+from ..terrain import TerrainMaps
 from .base import Recipe, RecipeInputs, RecipeOutput, terrain_maps
 
 DEFAULT_TABLES = resources.files("rffm_data_pipeline.maps.recipes") / "wetspa_tables"
@@ -101,6 +102,16 @@ class WetSpa(Recipe):
     )  # fmt: skip
     needs_landuse = True
     needs_soil = True
+
+    def steps(self):
+        from .wetspa_steps import WETSPA_STEPS
+
+        return WETSPA_STEPS
+
+    def map_info(self):
+        from .wetspa_steps import WETSPA_MAPS
+
+        return WETSPA_MAPS
 
     def unknown_classes(
         self,
@@ -164,43 +175,15 @@ class WetSpa(Recipe):
         for key in t.thiessen:
             maps[f"thiessen_{key}"] = generic[f"thiessen_{key}"]
 
-        soil_rows = tabs["soil_remap"]
-        for name, (col, div) in {**SOIL_MAPS, **_optional(opts, OPTIONAL_SOIL_MAPS)}.items():
-            values = tables.reclass(soil, tables.mapping(soil_rows, "soiltype", col), soil_valid)
-            maps[name] = Grid(values / div, lat)
-        lu_rows = tabs["landuse_remap"]
-        for name, (col, div) in LANDUSE_MAPS.items():
-            values = tables.reclass(
-                landuse, tables.mapping(lu_rows, "category", col), landuse_valid
-            )
-            maps[name] = Grid(values / div, lat)
-
-        slope_pct = t.slope
-        s = slope_pct / 100.0
-        group = tables.reclass(
-            landuse, tables.mapping(tabs["landuse_reclass"], "frmcover", "outcover"), landuse_valid
-        )
-        index_valid = landuse_valid & soil_valid & ~np.isnan(group)
-        index = np.where(index_valid, np.nan_to_num(group) * 100 + soil, 0).astype(np.int64)
-        maps["runoff_co"] = Grid(
-            runoff_coefficient(index, index_valid, s, landuse, tabs["runoff_coefficient"], opts),
-            lat,
-        )
-        maps["depression"] = Grid(depression(index, index_valid, s, tabs["depression"]), lat)
-
-        radius = hydraulic_radius(t.accumulation, lat.cellsize, tabs["radius"], opts)
-        manning = manning_n(landuse, landuse_valid, t.stream_order, t.streams, lu_rows, opts)
-        velocity = flow_velocity(manning, radius, s, opts)
-        routing = travel_times(t.network, lat.cellsize, velocity, radius, s, t.links > 0)
-        for name, values in routing.items():
-            maps[name] = Grid(np.where(mask, values, np.nan), lat)
+        maps.update(soil_maps(soil, soil_valid, lat, tabs, opts))
+        maps.update(landuse_maps(landuse, landuse_valid, lat, tabs))
+        maps.update(runoff_maps(landuse, landuse_valid, soil, soil_valid, t.slope, lat, tabs, opts))
+        routing, routing_inter = routing_maps(t, landuse, landuse_valid, tabs, opts)
+        maps.update(routing)
 
         notes = []
         if opts["initial_moisture"] is not None:
-            smin = float(opts["initial_moisture"].get("min_saturation", 0.0))
-            maps["moisture"] = Grid(
-                initial_moisture(t.accumulation, slope_pct, lat.cell_area, smin), lat
-            )
+            maps["moisture"], smin = moisture_map(t, opts)
             notes.append(f"moisture.asc from the wetness index, min. saturation {smin}")
 
         intermediate = {}
@@ -210,11 +193,85 @@ class WetSpa(Recipe):
                 "flowacc": generic["flowacc"],
                 "streamnet": generic["streamnet"],
                 "streamorder": generic["streamorder"],
-                "radius": Grid(np.where(mask, radius, np.nan), lat),
-                "manning": Grid(manning, lat),
-                "velocity": Grid(velocity, lat),
+                **routing_inter,
             }
         return RecipeOutput(maps=maps, intermediate=intermediate, notes=notes, tables=used)
+
+
+def soil_maps(
+    soil: np.ndarray, valid: np.ndarray, lat: Lattice, tabs: dict, opts: dict[str, Any]
+) -> dict[str, Grid]:
+    """The maps that follow from the soil texture alone."""
+    out = {}
+    for name, (col, div) in {**SOIL_MAPS, **_optional(opts, OPTIONAL_SOIL_MAPS)}.items():
+        values = tables.reclass(soil, tables.mapping(tabs["soil_remap"], "soiltype", col), valid)
+        out[name] = Grid(values / div, lat)
+    return out
+
+
+def landuse_maps(
+    landuse: np.ndarray, valid: np.ndarray, lat: Lattice, tabs: dict
+) -> dict[str, Grid]:
+    """The maps that follow from the land use alone."""
+    out = {}
+    for name, (col, div) in LANDUSE_MAPS.items():
+        table = tables.mapping(tabs["landuse_remap"], "category", col)
+        out[name] = Grid(tables.reclass(landuse, table, valid) / div, lat)
+    return out
+
+
+def runoff_maps(
+    landuse: np.ndarray,
+    landuse_valid: np.ndarray,
+    soil: np.ndarray,
+    soil_valid: np.ndarray,
+    slope_pct: np.ndarray,
+    lat: Lattice,
+    tabs: dict,
+    opts: dict[str, Any],
+) -> dict[str, Grid]:
+    """Runoff coefficient and depression storage, from land use, soil and slope."""
+    s = slope_pct / 100.0
+    group = tables.reclass(
+        landuse, tables.mapping(tabs["landuse_reclass"], "frmcover", "outcover"), landuse_valid
+    )
+    valid = landuse_valid & soil_valid & ~np.isnan(group)
+    index = np.where(valid, np.nan_to_num(group) * 100 + soil, 0).astype(np.int64)
+    runoff = runoff_coefficient(index, valid, s, landuse, tabs["runoff_coefficient"], opts)
+    return {
+        "runoff_co": Grid(runoff, lat),
+        "depression": Grid(depression(index, valid, s, tabs["depression"]), lat),
+    }
+
+
+def routing_maps(
+    t: TerrainMaps,
+    landuse: np.ndarray,
+    landuse_valid: np.ndarray,
+    tabs: dict,
+    opts: dict[str, Any],
+) -> tuple[dict[str, Grid], dict[str, Grid]]:
+    """The travel times, and the radius, roughness and velocity they come from."""
+    lat, s = t.lattice, t.slope / 100.0
+    radius = hydraulic_radius(t.accumulation, lat.cellsize, tabs["radius"], opts)
+    manning = manning_n(
+        landuse, landuse_valid, t.stream_order, t.streams, tabs["landuse_remap"], opts
+    )
+    velocity = flow_velocity(manning, radius, s, opts)
+    times = travel_times(t.network, lat.cellsize, velocity, radius, s, t.links > 0)
+    maps = {name: Grid(np.where(t.mask, values, np.nan), lat) for name, values in times.items()}
+    return maps, {
+        "radius": Grid(np.where(t.mask, radius, np.nan), lat),
+        "manning": Grid(manning, lat),
+        "velocity": Grid(velocity, lat),
+    }
+
+
+def moisture_map(t: TerrainMaps, opts: dict[str, Any]) -> tuple[Grid, float]:
+    """The initial moisture, and the lowest saturation it was made with."""
+    smin = float((opts["initial_moisture"] or {}).get("min_saturation", 0.0))
+    values = initial_moisture(t.accumulation, t.slope, t.lattice.cell_area, smin)
+    return Grid(values, t.lattice), smin
 
 
 def merge_options(options: dict[str, Any]) -> dict[str, Any]:

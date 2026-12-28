@@ -33,7 +33,6 @@ import hashlib
 import json
 import re
 import shutil
-import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +41,7 @@ from typing import Any
 import numpy as np
 
 from . import __version__
+from .maps.project_file import read_project
 
 SCHEMA = 1
 CONFIG_FILE = "wetspa.json"
@@ -176,7 +176,7 @@ def build_package(
                 if p["level"] == "error"
             ]
         )
-    raw = tomllib.loads(toml.read_text(encoding="utf-8"))
+    raw = read_project(toml)
     root = toml.parent.resolve()
     cfg = ProjectConfig.from_dict(raw, root)
     if "forcing" not in raw:

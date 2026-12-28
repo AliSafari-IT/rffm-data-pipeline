@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,7 +13,7 @@ from rffm_data_pipeline.cli import main
 from rffm_data_pipeline.maps.check import check_grids, crs_name, enclosed_holes, text_report
 from rffm_data_pipeline.maps.config import ConfigError, ProjectConfig
 from rffm_data_pipeline.maps.grid import NODATA, Grid, read_ascii, write_ascii
-from rffm_data_pipeline.maps.pipeline import _aligned
+from rffm_data_pipeline.maps.pipeline import aligned
 from rffm_data_pipeline.maps.synthetic import LATTICE, write_basin
 
 UTM31 = 'PROJCS["WGS_1984_UTM_Zone_31N",GEOGCS["GCS_WGS_1984"]]'
@@ -193,8 +192,8 @@ def test_strict_config_and_prepare(basin):
     soil = read_ascii(basin / "data" / "soil.asc", "int")
     moved = replace(soil.lattice, xll=0.0, header_text=("", ""))
     write_ascii(basin / "data" / "soil.asc", Grid(soil.data, moved))
-    terrain = SimpleNamespace(lattice=LATTICE, mask=np.ones(LATTICE.shape, dtype=bool))
+    grid = LATTICE, np.ones(LATTICE.shape, dtype=bool)
     with pytest.raises(ValueError, match="strict"):
-        _aligned(basin / "data" / "soil.asc", "soil", terrain, None, {}, strict=True)
-    same = _aligned(basin / "data" / "landuse.asc", "landuse", terrain, None, {}, strict=True)
+        aligned(basin / "data" / "soil.asc", "soil", *grid, None, {}, strict=True)
+    same = aligned(basin / "data" / "landuse.asc", "landuse", *grid, None, {}, strict=True)
     assert same.lattice == LATTICE

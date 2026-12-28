@@ -15,7 +15,7 @@ import numpy as np
 
 from .. import __version__
 from .config import ProjectConfig
-from .grid import Grid, describe_lattice, write_ascii
+from .grid import Grid, Lattice, describe_lattice, write_ascii
 from .inputs import InputMapError, check_inputs
 from .qgis import QgisProcess, Runner
 from .recipes import RecipeInputs, RecipeOutput, get_recipe
@@ -65,9 +65,19 @@ def prepare_maps(
         landuse = soil = None
         alignment: dict[str, str] = {}
         if recipe.needs_landuse:
-            landuse = _aligned(cfg.landuse, "landuse", terrain, cfg.crs, alignment, cfg.strict)
+            landuse = aligned(
+                cfg.landuse,
+                "landuse",
+                terrain.lattice,
+                terrain.mask,
+                cfg.crs,
+                alignment,
+                cfg.strict,
+            )
         if recipe.needs_soil:
-            soil = _aligned(cfg.soil, "soil", terrain, cfg.crs, alignment, cfg.strict)
+            soil = aligned(
+                cfg.soil, "soil", terrain.lattice, terrain.mask, cfg.crs, alignment, cfg.strict
+            )
         landuse, soil = translated(landuse, soil, terrain.mask, translations)
         options, table_dirs = cfg.recipe_options()
         result = recipe.build(RecipeInputs(terrain, landuse, soil, options, table_dirs=table_dirs))
@@ -157,10 +167,11 @@ def write_maps(out: Path, result: RecipeOutput) -> tuple[dict[str, Path], dict[s
     return written, inter
 
 
-def _aligned(
+def aligned(
     path: Path | None,
     name: str,
-    terrain: TerrainMaps,
+    lattice: Lattice,
+    mask: np.ndarray,
     crs: str | None,
     notes: dict[str, str],
     strict: bool = False,
@@ -172,27 +183,27 @@ def _aligned(
     if path is None:
         raise ValueError(f"[inputs] needs '{name}' for this model")
     grid = load_base_map(path)
-    if grid.lattice.same_as(terrain.lattice):
+    if grid.lattice.same_as(lattice):
         notes[name] = "same grid as the elevation"
-        return Grid(grid.data, terrain.lattice)
+        return Grid(grid.data, lattice)
     src = grid.lattice
     if strict:
         raise ValueError(
             f"{name} map {path} is not on the elevation grid ({describe_lattice(src)} vs "
-            f"{describe_lattice(terrain.lattice)}) and [project] strict = true; "
+            f"{describe_lattice(lattice)}) and [project] strict = true; "
             "run rffm-maps check-grids for details"
         )
     from .gdalio import warp_to
 
-    data = warp_to(path, terrain.lattice, crs, "mode")
-    if np.isnan(data[terrain.mask]).all():
+    data = warp_to(path, lattice, crs, "mode")
+    if np.isnan(data[mask]).all():
         raise ValueError(f"{name} map {path} does not overlap the elevation grid")
     notes[name] = (
         f"resampled (mode) from {src.ncols} x {src.nrows} cells of {src.cellsize:g} "
         f"onto the elevation grid{f' in {crs}' if crs else ''}"
     )
     log.info("%s: %s", name, notes[name])
-    return Grid(data, terrain.lattice)
+    return Grid(data, lattice)
 
 
 def _sha256(path: Path) -> str:

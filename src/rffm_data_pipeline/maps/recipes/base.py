@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
 from ..grid import Grid
 from ..terrain import TerrainMaps
+
+if TYPE_CHECKING:
+    from ..steps import MapInfo, Step
 
 
 @dataclass
@@ -49,6 +52,14 @@ class Recipe:
     ) -> list[str]:
         """A message per lookup table that lacks numbers of the class maps (NaN: no data)."""
         return []
+
+    def steps(self) -> tuple[Step, ...]:
+        """The steps of this model after the common ones, for :mod:`..steps`."""
+        return ()
+
+    def map_info(self) -> dict[str, MapInfo]:
+        """Title and unit of the maps of this model."""
+        return {}
 
     def build(self, inputs: RecipeInputs) -> RecipeOutput:  # pragma: no cover - interface
         raise NotImplementedError

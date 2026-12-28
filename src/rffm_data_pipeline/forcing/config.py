@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from ..maps.config import ConfigError, dt_hours
+from ..maps.project_file import read_project
 from . import qc
 
 
@@ -166,7 +167,7 @@ class ForcingConfig:
         if path.is_dir():
             path = path / "maps.toml"
         try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+            raw = read_project(path)
         except FileNotFoundError:
             raise ConfigError(f"no configuration file {path}") from None
         except tomllib.TOMLDecodeError as exc:

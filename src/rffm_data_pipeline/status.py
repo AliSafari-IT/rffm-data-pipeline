@@ -37,6 +37,7 @@ import numpy as np
 
 from . import __version__
 from .maps.inputs import InputCheck, check_classes, check_inputs
+from .maps.project_file import read_project
 
 SCHEMA = 1
 EPSG = re.compile(r"^EPSG:\d+$", re.IGNORECASE)
@@ -78,7 +79,7 @@ def project_status(project: str | Path) -> dict[str, Any]:
         "problems": problems,
     }
     try:
-        raw = tomllib.loads(toml.read_text(encoding="utf-8"))
+        raw = read_project(toml)
     except FileNotFoundError:
         problems.add("error", "project", f"no configuration file {toml}")
         return _finish(out)

@@ -24,6 +24,9 @@ processing run headless in Docker. The same chain is a QGIS processing provider 
 and model (*Map preparation*) for QGIS Desktop. See
 [docs/map-preparation.md](docs/map-preparation.md).
 
+`rffm-maps step` does the same one step at a time, without QGIS and with Fortran for the heavy
+work. The website uses it. See [docs/steps.md](docs/steps.md).
+
 ```bash
 docker pull ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0
 docker tag ghcr.io/alisafari-it/rffm-data-pipeline:0.1.0 rffm-data-pipeline   # a short name
