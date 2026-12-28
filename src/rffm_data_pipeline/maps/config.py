@@ -44,6 +44,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from .project_file import read_project
 from .translate import Translation, load_translation
 
 
@@ -122,7 +123,7 @@ class ProjectConfig:
         if path.is_dir():
             path = path / "maps.toml"
         try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+            raw = read_project(path)
         except FileNotFoundError:
             raise ConfigError(f"no configuration file {path}") from None
         except tomllib.TOMLDecodeError as exc:

@@ -5,7 +5,8 @@ the official QGIS image works on a *given* D8 grid: accumulation, stream links, 
 order, per-link watersheds and weighted downstream flow length all need GRASS addons
 (``r.accumulate``, ``r.stream.*``) or ArcGIS. These operations are plain graph walks, so
 they are done here, vectorised over topological levels, and checked against the grids
-ArcView's Spatial Analyst produced for the same flow directions.
+ArcView's Spatial Analyst produced for the same flow directions. With a Fortran compiler the
+walks run in the kernels of :mod:`.native`, with the same results.
 
 Flow directions use the ArcInfo codes::
 
@@ -18,9 +19,11 @@ Any other value (0, sums of codes for undefined flow, nodata) means "no outflow"
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
+
+from . import native
 
 ESRI_CODES = np.array([1, 2, 4, 8, 16, 32, 64, 128], dtype=np.int64)
 #: Row and column offset of the neighbour each code points to (row grows southward).
@@ -39,7 +42,8 @@ class FlowNetwork:
     ``down[i]`` is the flat index of the cell that cell ``i`` drains to, or -1 where the
     flow leaves the domain or is undefined. ``order`` lists the valid cells from the
     divides to the outlets; ``levels`` splits it into groups whose cells only drain to
-    later groups, so each group can be processed as one vectorised step.
+    later groups, so each group can be processed as one vectorised step. With ``native`` the
+    order is walked cell by cell in Fortran, and there are no levels.
     """
 
     shape: tuple[int, int]
@@ -48,6 +52,7 @@ class FlowNetwork:
     step: np.ndarray  # flat float64, length of the step to the downstream cell (cells)
     order: np.ndarray
     level_bounds: np.ndarray
+    native: bool = False
 
     @property
     def size(self) -> int:
@@ -87,6 +92,11 @@ def build_network(fdir: np.ndarray, valid: np.ndarray | None = None) -> FlowNetw
     down[src] = dst
     step[src] = np.where(kk % 2 == 1, np.sqrt(2.0), 1.0)
 
+    if native.available():
+        order = native.order(down, flat_valid)
+        _check_loop(flat_valid, order.size)
+        none = np.zeros(0, dtype=np.int64)
+        return FlowNetwork((nrows, ncols), flat_valid, down, step, order, none, native=True)
     order, bounds = _topological_levels(down, flat_valid)
     return FlowNetwork((nrows, ncols), flat_valid, down, step, order, bounds)
 
@@ -110,16 +120,23 @@ def _topological_levels(down: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray
         u, cnt = np.unique(d, return_counts=True)
         indeg[u] -= cnt
         frontier = u[indeg[u] == 0]
-    if total != int(valid.sum()):
-        raise FlowCycleError(f"flow directions form a loop: {int(valid.sum()) - total} cells")
+    _check_loop(valid, total)
     order = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64)
     return order, np.asarray(bounds, dtype=np.int64)
 
 
+def _check_loop(valid: np.ndarray, ordered: int) -> None:
+    cells = int(valid.sum())
+    if ordered != cells:
+        raise FlowCycleError(f"flow directions form a loop: {cells - ordered} cells")
+
+
 def _accumulate(net: FlowNetwork, start: np.ndarray, weight: np.ndarray | None) -> np.ndarray:
     """acc[d] += acc[c] + weight[c] over the network, from divides to outlets."""
-    acc = start.astype(np.float64).copy()
     w = np.ones(net.size) if weight is None else weight
+    if net.native:
+        return native.accumulate(net, start, w)
+    acc = start.astype(np.float64).copy()
     for lvl in net.levels():
         d = net.down[lvl]
         m = d >= 0
@@ -170,6 +187,8 @@ def stream_links(
     link = np.zeros(net.size, dtype=np.int64)
     heads = np.flatnonzero(head)
     link[heads] = np.arange(1, heads.size + 1)
+    if net.native:
+        return native.links_downstream(net, s, head, link).reshape(net.shape)
     for lvl in net.levels():
         lvl = lvl[s[lvl]]
         d = net.down[lvl]
@@ -185,6 +204,10 @@ def shreve_order(net: FlowNetwork, stream: np.ndarray) -> np.ndarray:
     s = stream.ravel() & net.valid
     inflow = stream_inflows(net, s.reshape(net.shape))
     mag = np.where(s & (inflow == 0), 1.0, 0.0)
+    if net.native:
+        along = np.where((net.down >= 0) & s & s[net.down], net.down, -1)
+        mag = native.accumulate(replace(net, down=along), mag, np.zeros(net.size))
+        return mag.astype(np.int64).reshape(net.shape)
     for lvl in net.levels():
         lvl = lvl[s[lvl]]
         d = net.down[lvl]
@@ -200,6 +223,8 @@ def watersheds(net: FlowNetwork, labels: np.ndarray) -> np.ndarray:
     """ESRI WATERSHED: each cell takes the first non-zero label found downstream (0 if none)."""
     lab = labels.ravel().astype(np.int64).copy()
     lab[~net.valid] = 0
+    if net.native:
+        return native.labels_upstream(net, lab).reshape(net.shape)
     for lvl in net.levels(reverse=True):
         need = lab[lvl] == 0
         lvl = lvl[need]
@@ -226,11 +251,14 @@ def flow_length(net: FlowNetwork, cellsize: float, weight: np.ndarray | None = N
     wd[has] = w[net.down[has]]
     mean_w = 0.5 * (w + wd)
     seg = np.where(has & np.isfinite(mean_w), net.step * cellsize * mean_w, 0.0)
-    fl = np.zeros(net.size)
-    for lvl in net.levels(reverse=True):
-        d = net.down[lvl]
-        m = d >= 0
-        fl[lvl[m]] = fl[d[m]] + seg[lvl[m]]
+    if net.native:
+        fl = native.sum_downstream(net, seg)
+    else:
+        fl = np.zeros(net.size)
+        for lvl in net.levels(reverse=True):
+            d = net.down[lvl]
+            m = d >= 0
+            fl[lvl[m]] = fl[d[m]] + seg[lvl[m]]
     fl[~net.valid] = np.nan
     return fl.reshape(net.shape)
 
@@ -263,6 +291,8 @@ def esri_flow_direction(filled: np.ndarray, valid: np.ndarray | None = None) -> 
     if valid is None:
         valid = ~np.isnan(z)
     valid = valid & ~np.isnan(z)
+    if native.available():
+        return native.flow_direction(z, valid)
     nrows, ncols = z.shape
     zp = np.pad(np.where(valid, z, np.nan), 1, constant_values=np.nan)
     drops = np.empty((8, nrows, ncols))

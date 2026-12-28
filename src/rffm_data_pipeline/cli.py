@@ -77,6 +77,52 @@ def _status(args: argparse.Namespace) -> int:
     return 0 if status["ready"] else 1
 
 
+def _step(args: argparse.Namespace) -> int:
+    from .maps.steps import Project, StepError, answer, new_project
+
+    try:
+        choices = json.loads(Path(args.choices).read_text(encoding="utf-8")) if args.choices else {}
+    except ValueError as problem:
+        raise ValueError(f"{args.choices} is not valid JSON ({problem})") from None
+    if not isinstance(choices, dict):
+        raise ValueError(f"{args.choices} must hold one JSON object")
+    try:
+        if args.name == "new":
+            folder = Path(args.project)
+            project = new_project(folder.parent if folder.name == "maps.toml" else folder, choices)
+            previews = []
+        else:
+            project = Project(args.project)
+            if args.name == "look":
+                previews = project.look(args.map or [])
+            else:
+                previews = project.run(args.name, choices)
+    except (OSError, MemoryError, RuntimeError, ValueError) as problem:
+        text = "not enough memory for this grid" if isinstance(problem, MemoryError) else problem
+        print(f"rffm-maps: {text}", file=sys.stderr)
+        if args.failure:
+            Path(args.failure).write_text(json.dumps({"error": str(text)}) + "\n")
+        return 1 if isinstance(problem, StepError) else 2
+    if args.output:
+        result = answer(project, args.name, previews)
+        Path(args.output).write_text(json.dumps(result, allow_nan=False) + "\n")
+    for step in project.describe()["steps"]:
+        print(f"  {step['status']:<9} {step['name']:<14} {step['title']}")
+        if step["name"] == args.name and step["done"]:
+            for label, value in step["done"]["facts"]:
+                print(f"            {label}: {value}")
+            for note in step["done"]["notes"]:
+                print(f"            note: {note}")
+    return 0
+
+
+def _list_projects(args: argparse.Namespace) -> int:
+    from .maps.steps import list_projects
+
+    print(json.dumps(list_projects(args.workspace)))
+    return 0
+
+
 def _forcing(args: argparse.Namespace) -> int:
     from .forcing import build_forcing
 
@@ -550,6 +596,30 @@ def _dmip2_parser(sub) -> None:
     s.set_defaults(func=_dmip2_soil)
 
 
+def _step_parser(sub) -> None:
+    s = sub.add_parser(
+        "step",
+        help="one step of the map preparation, without QGIS (docs/steps.md)",
+        description="Carry out one step and list how far the project is.",
+    )
+    s.add_argument("project", help="project folder with maps.toml, or the TOML file")
+    s.add_argument(
+        "name",
+        help="inputs, fill, flowdir, flowacc, outlet, streams, subcatchments, slope, thiessen, "
+        "soil, landuse, runoff, routing, moisture, forcing, package; new: write a first "
+        "maps.toml; look: only list the steps, and show maps",
+    )
+    s.add_argument("--choices", help="JSON file with options, {'terrain.min_slope': 0.05}")
+    s.add_argument("--map", action="append", help="look: a map to show (repeatable)")
+    s.add_argument("-o", "--output", help="JSON file with the steps and pictures of the maps")
+    s.add_argument("--failure", help="JSON file that gets the reason when the step fails")
+    s.set_defaults(func=_step)
+
+    s = sub.add_parser("list-projects", help="map projects in a folder, as JSON")
+    s.add_argument("workspace")
+    s.set_defaults(func=_list_projects)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rffm-maps",
@@ -559,6 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     sub = p.add_subparsers(dest="command", required=True)
+
+    _step_parser(sub)
 
     s = sub.add_parser(
         "status", help="is the project ready? grids, forcing, QC, period (status.json)"

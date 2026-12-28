@@ -1,0 +1,88 @@
+# Map preparation step by step
+
+`rffm-maps prepare` makes all maps at once, with QGIS. `rffm-maps step` makes them one step at a
+time, so that you can look at each map and change an option before you go on. The website uses it
+through the runner on your computer. It needs no QGIS and no Docker.
+
+```bash
+rffm-maps step my-basin inputs          # look at your own maps
+rffm-maps step my-basin fill            # elevation.asc without sinks
+rffm-maps step my-basin flowdir         # intermediate/flowdir.asc
+rffm-maps step my-basin look            # only list the steps
+```
+
+A folder without `maps.toml` gets one with the step `new`:
+
+```bash
+echo '{"project.crs": "EPSG:32631", "inputs.elevation": "dem30.asc"}' > choices.json
+rffm-maps step my-basin new --choices choices.json
+```
+
+## The steps
+
+| Step | Maps and files | Options in `maps.toml` |
+|---|---|---|
+| `inputs` | none, it shows your own maps | `project.crs`, `inputs.elevation`, `inputs.landuse`, `inputs.soil`, `translate.landuse` |
+| `fill` | `elevation` | |
+| `flowdir` | `flowdir` | |
+| `flowacc` | `flowacc` | |
+| `outlet` | `mask`; cuts the three maps above to the catchment | `terrain.outlet`, `terrain.outlet_snap` |
+| `streams` | `streamnet`, `streamorder` | `terrain.stream_threshold` |
+| `subcatchments` | `link`, `watershed` | `terrain.subcatchment_threshold`, `terrain.gauges` |
+| `slope` | `slope` | `terrain.min_slope` |
+| `thiessen` | `thiessen_p`, `thiessen_e`, `thiessen_t` | `inputs.stations.p`, `.e`, `.t` |
+| `soil` | `conductivity`, `porosity`, `fieldcap`, `residual`, `poreindex`, `wiltingpoint`, `maxsatur` | |
+| `landuse` | `rootdepth`, `v_fraction`, `interc_max`, `interc_min`, `lai_max`, `lai_min` | |
+| `runoff` | `runoff_co`, `depression` | `wetspa.impervious` |
+| `routing` | `radius`, `manning`, `velocity`, `t0_h`, `delta_h`, `t0_s`, `delta_s` | `wetspa.radius_frequency`, `wetspa.channel_manning` |
+| `moisture` (optional) | `moisture` | `wetspa.initial_moisture.min_saturation` |
+| `forcing` | `P.txt`, `PET.txt`, `T.txt`, `Q.txt` | `[forcing]` |
+| `package` | `run/wetspa.json` and all it needs | |
+
+The names of the maps are those that WetSpa reads. The steps up to `thiessen` are the same for
+every model. The later ones come from the recipe of the model (`Recipe.steps`), so another model
+adds its own steps there and gets the website pages with them.
+
+## Options
+
+`--choices FILE` takes a JSON object with options, such as `{"terrain.stream_threshold": 200}`.
+They are kept in `maps.choices.json` beside `maps.toml`, and `null` removes one. `maps.toml` itself
+is never changed. All commands of `rffm-maps` read both files, and a choice wins.
+
+A file must lie in the folder of the project.
+
+## What must be done again
+
+`rffm-maps step` remembers which options and files each step used, in `.steps/` in the folder of
+the maps. A step is `outdated` when one of them changed or when an earlier step ran again. A step
+that needs an earlier one is `waiting` until that one is done. Another soil map makes only the
+soil steps outdated, not the flow directions.
+
+## Speed
+
+Sinks, flow directions, accumulation, links, travel times, slope and Thiessen polygons are
+computed by a Fortran library ([terrain.f90](../src/rffm_data_pipeline/maps/fortran/terrain.f90)).
+It is compiled on first use with `gfortran`, which WetSpa needs too, and kept in
+`~/.cache/rffm-maps`. Without `gfortran` the steps use Python and give the same maps, only slower.
+`RFFM_MAPS_NATIVE=0` switches the library off.
+
+On a made-up elevation map of 4000 x 4000 cells of 30 m (14,400 km²), with 4 processor cores, all
+map steps together took about 2 minutes and 4 GB of memory. Much of that is writing the `.asc`
+files. On 2000 x 2000 cells filling the sinks took 0.6 s instead of 10 s, and the flow directions
+0.3 s instead of 6 s.
+
+## Limits
+
+These need `rffm-maps prepare` in Docker, or GDAL for Python on the computer:
+
+- land-use or soil maps on another grid than the elevation map;
+- maps that are not `.asc`, and stations in another coordinate system than the maps.
+
+Lowering the elevation under roads or canals (`[[terrain.drainage]]`) always needs `prepare`.
+
+## Results file
+
+`-o FILE` writes what the website shows (`format` `rffm-map-step`, `schema` 1): the project with
+the status, options and facts of every step, and a preview of each map of this step. A preview is
+the map itself thinned to at most 480 cells a side, see
+[preview.py](../src/rffm_data_pipeline/maps/preview.py). It holds no full paths of the computer.
