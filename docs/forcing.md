@@ -282,8 +282,8 @@ daylight saving show a repeated hour (rejected as a repeated time) and a missing
 - **Tests and CI** cover the readers, the aggregation, the gap filling and the tables,
   and build the synthetic project's tables. CI checks them against the Thiessen grids
   that the map preparation produces.
-- **project1** (local, private): `python regression/forcing_project1.py PROJECT1_DIR OUT`.
-  project1 keeps no raw series, only its WetSpa tables. The script rebuilds them from
+- **Basin P1** (local, private): `python regression/forcing_project1.py PROJECT1_DIR OUT`.
+  Basin P1 keeps no raw series, only its WetSpa tables. The script rebuilds them from
   the tables themselves, and from long and wide CSV files written with the stations' ids,
   then compares the results with the originals and checks the columns against
   `ArcView/Ascii/thiessen_*.asc`.
