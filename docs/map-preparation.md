@@ -280,10 +280,10 @@ ports of the SAGA hydrology tools (`native:fillsinkswangliu`, `native:flowdirect
 
 **Flow directions.** QGIS's fill gives directions that differ from ArcInfo's on flats
 and on exact ties between equally steep neighbours (common on integer DEMs): on
-project1 they agree on 92 % of cells, and the flow paths come out 6 % longer, which makes
+Basin P1 they agree on 92 % of cells, and the flow paths come out 6 % longer, which makes
 travel times 8 % longer. `direction = "arcinfo"` (default) therefore applies ArcInfo's
 rules to the QGIS-filled DEM: steepest drop (dz/distance), ties broken W, N, S, E, then
-SW, NW, NE, SE (inferred from project1's ArcView grid), edge cells without a lower
+SW, NW, NE, SE (inferred from Basin P1's ArcView grid), edge cells without a lower
 neighbour flowing outward, and flats drained breadth-first from their exits, cardinal
 neighbours first (Jenson & Domingue 1988). On ArcView's own filled DEM this agrees with
 ArcView on 98.7 % of cells (99.8 % of sloping cells, 89 % of flat cells).
@@ -491,7 +491,7 @@ algorithms) instead of through the `qgis_process` command.
 - **CI** runs the synthetic basin (`examples/synthetic`, 60 × 80 cells) through the whole
   chain in the QGIS image, with physical checks and a golden summary, then through the
   QGIS model (`processing.run` and `qgis_process`) and checks the maps are identical.
-- **project1 regression** (local only, project1 is private):
+- **Basin P1 regression** (local only, Basin P1 is private):
   `scripts/regress-project1.sh [PROJECT1_DIR] [OUTPUT_DIR]` rebuilds all maps from the
   base maps with the options ArcView used (`regression/project1.toml`, from the
   project's Spatial Analyst log), compares them with `ArcView/Ascii` and the intermediate

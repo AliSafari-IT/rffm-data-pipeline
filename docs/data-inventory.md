@@ -48,7 +48,7 @@ Status codes used below:
 | Boundaries | Inflow hydrographs | From WetSpa (`gauges.csv`) |
 | Validation | Observed water levels, flood extents | Hydraulic calibration |
 
-## Test basin: project1
+## Basin P1 (private test basin)
 
 A real catchment with an existing ArcView WetSpa project. The data are private and are
 never committed. The regressions mount them read-only
@@ -74,7 +74,7 @@ Notes:
   projection, so outputs inherit none. It should be written down with the basin data
   before any new layer (radar, satellite) is aligned to it (#9).
 * With 14 subbasins delineated by a flow-accumulation threshold, not at gauges,
-  project1 has one gauge only: the outlet.
+  Basin P1 has one gauge only: the outlet.
 
 ## Test basin: DMIP2 Oklahoma
 
@@ -149,10 +149,10 @@ licences:
 
 | # | Gap | Basin | Blocks | Proposed action |
 |---|---|---|---|---|
-| 1 | No raw station series, only WetSpa tables | project1 | #9 QA/QC | The forcing QC runs on the tables (`regression/forcing_project1.py` lists its findings). Ask the data owner for raw series if any are left |
-| 2 | CRS of the grids not recorded | project1 | #9 alignment | Find it from the project's origin and store it as a `.prj` with the basin data |
-| 3 | No interior discharge gauges | project1 | rffm-wetspa#11 nested validation | Use DMIP2 for nested validation |
-| 4 | No air temperature | project1 | Own PET, snow | Not needed now; add a station or reanalysis series if PET is recomputed |
+| 1 | No raw station series, only WetSpa tables | Basin P1 | #9 QA/QC | The forcing QC runs on the tables (`regression/forcing_project1.py` lists its findings). Ask the data owner for raw series if any are left |
+| 2 | CRS of the grids not recorded | Basin P1 | #9 alignment | Find it from the project's origin and store it as a `.prj` with the basin data |
+| 3 | No interior discharge gauges | Basin P1 | rffm-wetspa#11 nested validation | Use DMIP2 for nested validation |
+| 4 | No air temperature | Basin P1 | Own PET, snow | Not needed now; add a station or reanalysis series if PET is recomputed |
 | 5 | DMIP2 precipitation, DEM and boundary links dead, thesis copy not found | DMIP2 | rffm-wetspa#10 | Replaced by public data: AORC, USGS NWIS, NLDI, 3DEP ([dmip2.md](dmip2.md#public-data-for-the-dmip2-basins)) |
 | 6 | ~~No `xmrg` (HRAP) reader~~ done in #7: HRAP cells become stations, Thiessen = HRAP cells ([dmip2.md](dmip2.md#precipitation)) | DMIP2 | rffm-wetspa#7, #10 | Gridded forcing in the model stays rffm-wetspa#7 |
 | 7 | No soil and vegetation class mappings to the WetSpa tables | DMIP2 | rffm-wetspa#18 parameterization | Mapping tables as part of #18 |
