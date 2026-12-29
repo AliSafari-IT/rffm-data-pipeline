@@ -90,6 +90,9 @@ KG_PER_DAY = 0.01
 #: A-priori maximum groundwater storage (mm) for steps below a day; the default of WetSpa,
 #: 400 mm, lies above the calibration range of hourly models (rffm_wetspa.parameters).
 G_MAX_BELOW_A_DAY = 250.0
+#: Drainage of the unsaturated soil for steps below a day: 3 + 2/B, thesis Eq. 3.6 (WetSpa
+#: docs, dmip2.md). WetSpa's own default, ``table``, stays for daily steps and old runs.
+DRAINAGE_BELOW_A_DAY = "brooks_corey"
 
 
 def kg_per_step(dt_hours: int, per_day: float = KG_PER_DAY) -> float:
@@ -247,6 +250,8 @@ def build_package(
     )
     if parameters := first_values(fcfg.dt_hours):
         config["parameters"] = parameters
+    if fcfg.dt_hours < 24 and not extra.get("legacy_compat"):  # WetSpa refuses the two together
+        config["drainage_exponent"] = DRAINAGE_BELOW_A_DAY
     for key, value in extra.items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
             config[key] = {**config[key], **value}

@@ -168,6 +168,8 @@ def _package(args: argparse.Namespace) -> int:
         f"  {period['steps']} steps of {period['dt_hours']} h, {period['first_row']} to "
         f"{period['last_row']}"
     )
+    if drainage := result.config.get("drainage_exponent"):
+        print(f"  drainage_exponent: {drainage} (docs/package.md)")
     if result.kept:
         print(f"  kept in the folder: {', '.join(result.kept)}")
         print("  note: earlier calibrations and results in it belong to the old data")
@@ -443,13 +445,14 @@ def _dmip2_landcover(args: argparse.Namespace) -> int:
     return _print_tiles(download_worldcover(args.folder, _dmip2_bbox(args), force=args.force))
 
 
-def _dmip2_ssurgo(args: argparse.Namespace) -> int:
-    from .dmip2.ssurgo import download
+def _dmip2_survey(args: argparse.Namespace) -> int:
+    from .dmip2.ssurgo import SURVEYS, download
 
-    r = download(args.folder, _dmip2_bbox(args), force=args.force)
+    survey = args.dmip2_command
+    r = download(args.folder, _dmip2_bbox(args), force=args.force, survey=survey)
     print(
-        f"SSURGO {r['result']}: {r['polygons']} polygons, {r['map_units']} map units, "
-        f"{r['horizons']} soil horizons in {args.folder}"
+        f"{SURVEYS[survey].name} {r['result']}: {r['polygons']} polygons, "
+        f"{r['map_units']} map units, {r['horizons']} soil horizons in {args.folder}"
     )
     return 0
 
@@ -546,7 +549,8 @@ def _dmip2_parser(sub) -> None:
     for name, func, what in (
         ("dem", _dmip2_dem, "download USGS 3DEP 1 arc-second DEM tiles"),
         ("landcover", _dmip2_landcover, "download ESA WorldCover 2021 tiles (10 m)"),
-        ("ssurgo", _dmip2_ssurgo, "download the detailed USDA soil survey (SSURGO)"),
+        ("statsgo", _dmip2_survey, "download the general USDA soil map (STATSGO)"),
+        ("ssurgo", _dmip2_survey, "download the detailed USDA soil survey (SSURGO)"),
     ):
         s = dsub.add_parser(name, help=what)
         s.add_argument("-o", "--folder", required=True)
@@ -568,12 +572,13 @@ def _dmip2_parser(sub) -> None:
     s.add_argument(
         "--soil",
         required=True,
-        help="DMIP2 STATSGO texture grid stxt.asc(.gz), or the folder of rffm-maps dmip2 ssurgo",
+        help="folder of rffm-maps dmip2 statsgo (recommended) or ssurgo, or the DMIP2 STATSGO "
+        "texture grid stxt.asc(.gz)",
     )
     s.add_argument(
         "--soil-depth",
         type=float,
-        help="SSURGO: average the texture over 0 to this depth, cm (100)",
+        help="soil survey folder: texture over 0 to this depth, cm (100)",
     )
     s.add_argument("--cell", type=float, default=100.0, help="cell size, m (default 100)")
     s.add_argument("--crs", help="model CRS (default: NAD83 / UTM zone of the outlet)")

@@ -70,6 +70,13 @@ WetSpa's defaults hold for parameters left out, except that for a step other tha
 24 h the package sets `kg` to the a-priori 0.01 1/day converted to the step,
 `1 − 0.99^(Δt/24)`, and for a step below 24 h `g_max` to 250 mm (rffm-wetspa [parameterization.md](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/parameterization.md)); `config` can still set it.
 
+For a step below 24 h the package also sets `drainage_exponent = "brooks_corey"`, the drainage
+equation of the thesis (rffm-wetspa [dmip2.md](https://github.com/AliSafari-IT/asafarim-docs/blob/main/ventures/rffm/wetspa/dmip2.md)).
+Daily packages keep WetSpa's own default, `table`. It was chosen on hourly basins with a soil map
+of the texture over 0 to 100 cm, so use such a map. Parameters calibrated with `table` do not fit
+it: when you package an older hourly project again, calibrate again, or keep the old drainage with
+`config = { drainage_exponent = "table" }`. With `legacy_compat` the key is left out.
+
 Without `subbasin` or `location`, the first gauge sits on the subbasin of the catchment
 outlet: the catchment cell with the smallest `t0_h`. Its table is also
 `obs_discharge_file`, so `discharge.csv` carries `q_obs_m3s`. Further gauges need a

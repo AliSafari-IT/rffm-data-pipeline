@@ -88,6 +88,37 @@ def test_texture_is_averaged_over_depth_and_components(tmp_path):
         sv.map_unit_classes(path, 0)
 
 
+def test_statsgo_takes_the_dominant_class(tmp_path):
+    calls = []
+    horizons = [
+        ["1", "10", "60", "0", "50", "20", "15", "Silt loam"],
+        ["1", "10", "60", "50", "150", None, None, "Silty clay"],
+        ["1", "11", "40", "0", "150", "10", "50", None],  # silty clay from sand and clay
+        ["2", "12", "90", "0", "20", None, None, "Unweathered bedrock"],
+        ["3", "13", "50", "0", "100", "65", "10", "Fine sandy loam"],
+        ["3", "14", "50", "0", "100", "10", "50", "Clay"],  # a tie: the lowest number
+    ]
+
+    def run(sql):
+        calls.append(sql)
+        if "FROM gsmmupolygon" in sql:
+            # the service gives several polygons under one key
+            return [["7", k, box(-95, 35, -94, 36 + int(k) / 10)] for k in "123"]
+        return horizons
+
+    r = sv.download(tmp_path, BBOX, run=run, survey="statsgo")
+    assert len(calls) == 2 and "texcl" in calls[-1]  # one half-degree tile
+    assert r["source"].startswith("USDA NRCS STATSGO") and sv.survey_of(tmp_path) == "statsgo"
+    assert r["polygons"] == 3 and r["map_units"] == 3
+    path = tmp_path / sv.HORIZONS
+    assert sv.dominant_classes(path) == {1: 11, 3: 3}
+    assert sv.dominant_classes(path, 50) == {1: 4, 3: 3}
+    with pytest.raises(sv.SsurgoError, match="positive"):
+        sv.dominant_classes(path, 0)
+    with pytest.raises(sv.SsurgoError, match="own folder"):
+        sv.download(tmp_path, BBOX, run=run, force=True)
+
+
 def test_fill_nearest():
     a = np.array([[3, 0, 0, 0, 8], [0, 0, 0, 0, 0]])
     assert sv.fill_nearest(a)[:, [0, 1, 3, 4]].tolist() == [[3, 3, 8, 8], [3, 3, 8, 8]]
