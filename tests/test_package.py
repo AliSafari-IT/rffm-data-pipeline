@@ -313,3 +313,22 @@ def test_package_gives_kg_per_step_for_other_steps(project):
     assert kg_per_step(24) == pytest.approx(0.01)
     assert first_values(1) == {"kg": kg_per_step(1), "g_max": 250}
     assert first_values(24) == {}
+
+
+def test_package_of_an_hourly_basin_uses_the_brooks_corey_drainage(project):
+    toml = project / "maps.toml"
+    toml.write_text(toml.read_text().replace("dt_hours = 24", "dt_hours = 12", 1))
+    # sub-daily PET cannot be made from daily values: take the hourly table for it
+    toml.write_text(
+        toml.read_text().replace(
+            'series = "series/pet_daily.csv"\nlayout = "wide"',
+            'series = "series/precip_hourly.csv"\nlayout = "long"\nmissing_values = [-9999]',
+        )
+    )
+    build_forcing(project)
+    assert build_package(project).config["drainage_exponent"] == "brooks_corey"
+    _append(project, '[package]\nconfig = { drainage_exponent = "table" }\n')
+    assert build_package(project, force=True).config["drainage_exponent"] == "table"
+    text = toml.read_text().replace('drainage_exponent = "table"', "legacy_compat = true")
+    toml.write_text(text)
+    assert "drainage_exponent" not in build_package(project, force=True).config

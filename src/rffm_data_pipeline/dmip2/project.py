@@ -7,9 +7,10 @@
   square grid in NAD83 / UTM (``--cell``, default 100 m) over the basin's HRAP cells;
 * ``data/landuse.asc``: ESA WorldCover 2021 (10 m, ``rffm-maps dmip2 landcover``), the most
   common class per model cell, as IGBP classes of the WetSpa land-use table;
-* ``data/soil.asc``: the DMIP2 STATSGO texture grid (``stxt``) as WetSpa soil classes,
-  the class of the HRAP cell each model cell lies in, or the texture of the SSURGO map unit
-  when ``soil`` is a folder of ``rffm-maps dmip2 ssurgo``;
+* ``data/soil.asc``: the texture of the soil map unit over 0 to 100 cm when ``soil`` is a
+  folder of ``rffm-maps dmip2 statsgo`` (recommended) or ``ssurgo``, or the DMIP2 STATSGO
+  texture grid (``stxt``) as WetSpa soil classes, the class of the HRAP cell each model cell
+  lies in;
 * ``stations/hrap_cells.geojson``: the HRAP cells of ``rffm-maps dmip2 aorc``, with their
   CRS, so ``prepare`` projects them; ``stations/gauges.geojson``: the interior gauges;
 * ``series/``: the AORC precipitation and temperature and the USGS discharge;
@@ -201,7 +202,7 @@ def build_project(
     from ..maps.elevation import warp_elevation, write_asc
     from ..maps.gdalio import _gdal
     from .soils import TEXTURE_NAMES, convert_soil
-    from .ssurgo import DEPTH_CM, soil_classes
+    from .ssurgo import DEPTH_CM, SURVEYS, soil_classes, survey_of
 
     gdal, _ = _gdal()
     gauge = gauge.lower()
@@ -213,7 +214,7 @@ def build_project(
         raise ProjectError(f"DMIP2 has no evaporation climatology for {gauge}: use --pet oudin")
     survey = Path(soil).is_dir()
     if soil_depth is not None and not survey:
-        raise ProjectError("a soil depth needs an SSURGO folder (rffm-maps dmip2 ssurgo)")
+        raise ProjectError("a soil depth needs a folder of rffm-maps dmip2 statsgo or ssurgo")
     out = Path(output)
     if out.exists() and any(out.iterdir()) and not force:
         raise ProjectError(f"{out} is not empty (use --force to replace its files)")
@@ -272,8 +273,10 @@ def build_project(
     values, counts = np.unique(igbp[igbp > 0], return_counts=True)
     lu_counts = {int(k): int(v) for k, v in zip(values, counts, strict=True)}
 
-    # soil: SSURGO map units, or the STATSGO texture of the HRAP cell each model cell lies in
+    # soil: map units of a survey, or the STATSGO texture of the HRAP cell each model cell lies in
+    soil_name = "STATSGO grid"
     if survey:
+        soil_name = SURVEYS[survey_of(soil)].name
         depth = DEPTH_CM if soil_depth is None else soil_depth
         soils, soil_report = soil_classes(soil, crs, gt, nx, ny, depth)
         so = gdal.GetDriverByName("MEM").Create("", nx, ny, 1, gdal.GDT_Int32)
@@ -283,6 +286,7 @@ def build_project(
         so.GetRasterBand(1).SetNoDataValue(-9999)
         write_asc(so, out / "data" / "soil.asc")
         so = None
+        soil_name += f" 0-{depth:g} cm"
         values, counts = np.unique(soils, return_counts=True)
         soil_report["codes"] = {
             f"{k} {TEXTURE_NAMES[int(k)]}": int(v) for k, v in zip(values, counts, strict=True)
@@ -369,7 +373,7 @@ def build_project(
         start,
         end,
         bool(interior),
-        "SSURGO" if survey else "STATSGO",
+        soil_name,
     )
     (out / "maps.toml").write_text(toml)
     report = {

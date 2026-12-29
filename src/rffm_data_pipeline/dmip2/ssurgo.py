@@ -1,4 +1,4 @@
-"""SSURGO, the detailed USDA soil survey, as a WetSpa soil map.
+"""STATSGO and SSURGO, the general and the detailed USDA soil survey, as a WetSpa soil map.
 
 ``rffm-maps dmip2 ssurgo -o ssurgo --forcing ...`` downloads the map unit polygons of an
 area and the sand and clay content of their soil horizons from USDA Soil Data Access
@@ -9,6 +9,13 @@ area and the sand and clay content of their soil horizons from USDA Soil Data Ac
    ``depth`` cm (default 100, the root depth of forest in the WetSpa land-use table);
 2. averaged over the components of the map unit, weighted by their share of it;
 3. the USDA texture class (1-12, the WetSpa soil classes) of that mean.
+
+``rffm-maps dmip2 statsgo`` does the same with the general soil map of the United States
+(STATSGO2, 1:250 000). Its map units join soils that differ a lot, so a mean of sand and clay
+would be a soil that none of them has. Each unit takes its **dominant texture class** instead:
+the class with the largest thickness between 0 and ``depth`` cm times component share. The class
+of a horizon is the one of the survey, or the USDA class of its sand and clay where that is
+missing.
 
 Map units without texture (water, rock, quarries, towns) take the class of the nearest cell
 that has one. Rock fragments are not in the texture.
@@ -27,17 +34,36 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
+from .soils import TEXTURE_NAMES
+
 SDA_URL = "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
 POLYGONS, HORIZONS, REPORT = "polygons.csv.gz", "horizons.csv", "ssurgo.json"
+STATSGO_REPORT = "statsgo.json"
 HORIZON_COLUMNS = ("mukey", "cokey", "comppct", "top_cm", "bottom_cm", "sand", "clay")
-#: Tiles per degree: a query of 0.1° stays well below the size limit of the service.
-TILES_PER_DEGREE = 10
 #: Polygon outlines are simplified by the service, degrees (about 20 m).
 TOLERANCE = 0.0002
 DEPTH_CM = 100.0
+
+
+class Survey(NamedTuple):
+    """One of the two soil surveys of Soil Data Access."""
+
+    name: str
+    table: str  # polygons
+    tiles_per_degree: int  # small enough for the size limit of the service
+    report: str  # file that marks a complete download
+
+
+SURVEYS = {
+    "ssurgo": Survey("SSURGO", "mupolygon", 10, REPORT),
+    "statsgo": Survey("STATSGO", "gsmmupolygon", 2, STATSGO_REPORT),
+}
+#: Texture names of the survey, without a sand size in front ("fine sandy loam").
+TEXTURE_CLASSES = {name: number for number, name in TEXTURE_NAMES.items() if number <= 12}
 
 Query = Callable[[str], list[list[str | None]]]
 
@@ -62,9 +88,10 @@ def query(sql: str, timeout: float = 120.0, attempts: int = 3) -> list[list[str 
     raise AssertionError("unreachable")
 
 
-def tiles(bbox: tuple[float, float, float, float]) -> list[tuple[float, float, float, float]]:
-    """The 0.1° tiles that cover a lon/lat box."""
-    n = TILES_PER_DEGREE
+def tiles(
+    bbox: tuple[float, float, float, float], n: int = SURVEYS["ssurgo"].tiles_per_degree
+) -> list[tuple[float, float, float, float]]:
+    """The tiles, ``n`` per degree, that cover a lon/lat box."""
     x0, y0 = (math.floor(round(v * n, 6)) for v in bbox[:2])
     x1, y1 = (math.ceil(round(v * n, 6)) for v in bbox[2:])
     if x0 >= x1 or y0 >= y1:
@@ -72,12 +99,12 @@ def tiles(bbox: tuple[float, float, float, float]) -> list[tuple[float, float, f
     return [(i / n, j / n, (i + 1) / n, (j + 1) / n) for i in range(x0, x1) for j in range(y0, y1)]
 
 
-def _polygon_sql(tile: tuple[float, float, float, float]) -> str:
+def _polygon_sql(tile: tuple[float, float, float, float], table: str) -> str:
     a, b, c, d = tile
     box = f"POLYGON(({a} {b},{c} {b},{c} {d},{a} {d},{a} {b}))"
     return (
         f"SELECT mupolygonkey, mukey, mupolygongeo.Reduce({TOLERANCE}).STAsText() "
-        "FROM mupolygon WHERE mupolygongeo.STIntersects("
+        f"FROM {table} WHERE mupolygongeo.STIntersects("
         f"geometry::STGeomFromText('{box}', 4326)) = 1"
     )
 
@@ -91,33 +118,55 @@ def _horizon_sql(mukeys: Iterable[int]) -> str:
     )
 
 
+def _texture_sql(mukeys: Iterable[int]) -> str:
+    """As :func:`_horizon_sql`, with the texture class of the survey."""
+    keys = ",".join(f"'{int(k)}'" for k in mukeys)
+    return (
+        "SELECT c.mukey, c.cokey, c.comppct_r, h.hzdept_r, h.hzdepb_r, h.sandtotal_r, "
+        "h.claytotal_r, t.texcl FROM component c JOIN chorizon h ON h.cokey = c.cokey "
+        "LEFT JOIN chtexturegrp g ON g.chkey = h.chkey AND g.rvindicator = 'Yes' "
+        "LEFT JOIN chtexture t ON t.chtgkey = g.chtgkey "
+        f"WHERE c.mukey IN ({keys}) ORDER BY c.mukey, c.cokey, h.hzdept_r"
+    )
+
+
 def download(
     folder: str | Path,
     bbox: tuple[float, float, float, float],
     force: bool = False,
     workers: int = 4,
     run: Query = query,
+    survey: str = "ssurgo",
 ) -> dict:
-    """Polygons and horizons of the soil survey over ``bbox`` into ``folder``."""
+    """Polygons and horizons of a soil survey (``SURVEYS``) over ``bbox`` into ``folder``."""
     folder = Path(folder)
-    if (folder / REPORT).exists() and not force:
-        old = json.loads((folder / REPORT).read_text())
+    kind = SURVEYS[survey]
+    dominant = survey == "statsgo"
+    for other in SURVEYS.values():
+        if other is not kind and (folder / other.report).exists():
+            raise SsurgoError(f"{folder} holds {other.name}; give {kind.name} its own folder")
+    if (folder / kind.report).exists() and not force:
+        old = json.loads((folder / kind.report).read_text())
         if tuple(old["bbox"]) == tuple(bbox):
             return {**old, "result": "kept"}
         raise SsurgoError(f"{folder} holds another area (use --force to replace it)")
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / REPORT).unlink(missing_ok=True)  # written last: marks a complete download
+    (folder / kind.report).unlink(missing_ok=True)  # written last: marks a complete download
 
-    polygons: dict[str, tuple[int, str]] = {}  # polygons on a tile border come twice
+    # polygons on a tile border come twice, but STATSGO has other polygons under one key
+    polygons: dict[tuple[str, str], tuple[int, str]] = {}
     with ThreadPoolExecutor(workers) as pool:
-        for rows in pool.map(lambda t: run(_polygon_sql(t)), tiles(bbox)):
-            polygons.update({key: (int(mukey), wkt) for key, mukey, wkt in rows if wkt})
+        for rows in pool.map(
+            lambda t: run(_polygon_sql(t, kind.table)), tiles(bbox, kind.tiles_per_degree)
+        ):
+            polygons.update({(key, wkt): (int(mukey), wkt) for key, mukey, wkt in rows if wkt})
     if not polygons:
         raise SsurgoError(f"no soil survey polygons in {bbox}")
     mukeys = sorted({m for m, _ in polygons.values()})
     horizons = []
     for i in range(0, len(mukeys), 300):
-        horizons += run(_horizon_sql(mukeys[i : i + 300]))
+        sql = _texture_sql if dominant else _horizon_sql
+        horizons += run(sql(mukeys[i : i + 300]))
 
     with gzip.open(folder / POLYGONS, "wt", newline="", encoding="utf-8") as fh:
         out = csv.writer(fh)
@@ -125,17 +174,17 @@ def download(
         out.writerows(polygons.values())
     with open(folder / HORIZONS, "w", newline="", encoding="utf-8") as fh:
         out = csv.writer(fh)
-        out.writerow(HORIZON_COLUMNS)
+        out.writerow((*HORIZON_COLUMNS, "texture") if dominant else HORIZON_COLUMNS)
         out.writerows(horizons)
     report = {
-        "source": "USDA NRCS SSURGO, Soil Data Access",
+        "source": f"USDA NRCS {kind.name}, Soil Data Access",
         "url": SDA_URL,
         "bbox": list(bbox),
         "polygons": len(polygons),
         "map_units": len(mukeys),
         "horizons": len(horizons),
     }
-    (folder / REPORT).write_text(json.dumps(report, indent=2) + "\n")
+    (folder / kind.report).write_text(json.dumps(report, indent=2) + "\n")
     return {**report, "result": "downloaded"}
 
 
@@ -183,6 +232,41 @@ def map_unit_classes(horizons: str | Path, depth: float = DEPTH_CM) -> dict[int,
     return {mukey: usda_texture(*_mean(parts)) for mukey, parts in units.items()}
 
 
+def texture_class(name: str | None, sand: str | None, clay: str | None) -> int | None:
+    """Class of a horizon from the survey's texture name, else from its sand and clay."""
+    text = (name or "").strip().lower()
+    for prefix in ("very fine ", "coarse ", "fine "):
+        text = text.removeprefix(prefix)
+    if text in TEXTURE_CLASSES:
+        return TEXTURE_CLASSES[text]
+    return usda_texture(float(sand), float(clay)) if sand and clay else None
+
+
+def dominant_classes(horizons: str | Path, depth: float = DEPTH_CM) -> dict[int, int]:
+    """Texture class with the most thickness times component share in each map unit, over 0 to
+    ``depth`` cm; units without texture left out. Of equal classes, the lowest number."""
+    if depth <= 0:
+        raise SsurgoError(f"the soil depth must be positive, not {depth}")
+    weights: dict[int, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+    with open(horizons, newline="", encoding="utf-8") as fh:
+        for r in csv.DictReader(fh):
+            if not all(r[k] for k in ("comppct", "top_cm", "bottom_cm")):
+                continue
+            thickness = min(float(r["bottom_cm"]), depth) - float(r["top_cm"])
+            soil = texture_class(r["texture"], r["sand"], r["clay"])
+            if soil and thickness > 0 and float(r["comppct"]) > 0:
+                weights[int(r["mukey"])][soil] += thickness * float(r["comppct"])
+    return {mukey: min(w, key=lambda c: (-w[c], c)) for mukey, w in weights.items()}
+
+
+def survey_of(folder: str | Path) -> str:
+    """Which survey a complete download in ``folder`` holds."""
+    for key, kind in SURVEYS.items():
+        if (Path(folder) / kind.report).exists():
+            return key
+    raise SsurgoError(f"{folder}: no complete download (rffm-maps dmip2 statsgo or ssurgo)")
+
+
 def _mean(parts: list[tuple[float, float, float]]) -> tuple[float, float]:
     total = sum(w for w, _, _ in parts)
     return sum(w * s for w, s, _ in parts) / total, sum(w * c for w, _, c in parts) / total
@@ -224,9 +308,8 @@ def soil_classes(
     from osgeo import gdal, ogr, osr
 
     folder = Path(folder)
-    if not (folder / REPORT).exists():
-        raise SsurgoError(f"{folder}: no complete download (rffm-maps dmip2 ssurgo)")
-    classes = map_unit_classes(folder / HORIZONS, depth)
+    dominant = survey_of(folder) == "statsgo"
+    classes = (dominant_classes if dominant else map_unit_classes)(folder / HORIZONS, depth)
     source, target = osr.SpatialReference(), osr.SpatialReference()
     source.ImportFromEPSG(4326)
     target.SetFromUserInput(crs)
@@ -264,6 +347,7 @@ def soil_classes(
     known = np.where(burned == 100, 0, burned)
     report = {
         "depth_cm": depth,
+        "texture": "dominant class" if dominant else "mean sand and clay",
         "cells_without_texture": int(np.sum(burned == 100)),
         "cells_outside_survey": outside,
     }

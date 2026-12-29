@@ -146,9 +146,22 @@ def test_project_of_a_basin(tmp_path):
     detailed = tmp_path / "detailed"
     r = dp.build_project("eldo2", detailed, forcing, q, dem, lc, survey, cell=500.0)
     assert list(r["soil"]["codes"]) == ["12 clay"] and r["soil"]["depth_cm"] == 100
-    assert "SSURGO" in (detailed / "maps.toml").read_text()
+    assert "SSURGO 0-100 cm" in (detailed / "maps.toml").read_text()
+    general = tmp_path / "statsgo"
+    named = [
+        [*row, name] for row, name in zip(tables["chorizon"], ("Loam", "Clay loam"), strict=True)
+    ]
+    download(
+        general,
+        (-94.8, 35.8, -94.7, 35.9),
+        run=lambda sql: tables["mupolygon"] if "mupolygon" in sql else named,
+        survey="statsgo",
+    )
+    r = dp.build_project("eldo2", tmp_path / "g", forcing, q, dem, lc, general, cell=500.0)
+    assert list(r["soil"]["codes"]) == ["9 clay loam"]
+    assert "STATSGO 0-100 cm" in (tmp_path / "g" / "maps.toml").read_text()
     top = tmp_path / "top"
     r = dp.build_project("eldo2", top, forcing, q, dem, lc, survey, cell=500.0, soil_depth=20)
     assert list(r["soil"]["codes"]) == ["4 silt loam"]
-    with pytest.raises(dp.ProjectError, match="SSURGO folder"):
+    with pytest.raises(dp.ProjectError, match="statsgo or ssurgo"):
         dp.build_project("eldo2", tmp_path / "y", forcing, q, dem, lc, soil, soil_depth=20)
