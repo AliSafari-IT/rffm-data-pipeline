@@ -233,3 +233,7 @@ def test_days_of_the_gauge_of_the_project(basin):
     toml = basin / "maps.toml"
     toml.write_text(toml.read_text().replace('station = "Q_outlet"', 'station = "Q_late"'))
     assert days() == ["2001-01-10", "2001-01-31"]
+    # Also when another table names the same file first.
+    text = toml.read_text().replace("series/pet_daily.csv", "series/discharge_hourly.csv")
+    toml.write_text(text)
+    assert days() == ["2001-01-10", "2001-01-31"]

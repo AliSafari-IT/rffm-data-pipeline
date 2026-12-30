@@ -40,15 +40,17 @@ def covered_days(
     timestamp: str = "auto",
     station: str | None = None,
     station_column: str = "station",
+    layout: str | None = None,
 ) -> tuple[str, str] | None:
     """The first and the last whole day with a value of ``station``, or None.
 
-    Without ``station`` a value of any station counts.
+    Without ``station`` a value of any station counts. Without ``layout`` it is read from the
+    header.
 
     ``path`` is a table in any layout of :mod:`.series`, or a folder with one per station.
     None means that it is no such table, or has no whole day. The file is read line by line.
     """
-    options = (time_column, time_format, value_column, missing_values, station_column)
+    options = (time_column, time_format, value_column, missing_values, station_column, layout)
     try:
         if path.is_dir():
             files = [p for p in sorted(path.iterdir()) if p.suffix.lower() in (".csv", ".txt")]
@@ -84,6 +86,7 @@ def _times_with_values(
     value_column: str,
     missing_values: Sequence[float],
     station_column: str,
+    layout: str | None,
 ) -> np.ndarray | None:
     opener = gzip.open if path.suffix.lower() == ".gz" else open
     with opener(path, "rt", encoding="utf-8-sig") as file:
@@ -94,7 +97,12 @@ def _times_with_values(
         delim = _delimiter(head)
         header = [name.lower() for name in _split(head, delim)]
         words = head.lower().split()
-        wetspa = len(words) > 4 and words[:2] == ["year", "month"] and words[3] == "hour"
+        wetspa = layout == "wetspa" or (
+            layout is None
+            and len(words) > 4
+            and words[:2] == ["year", "month"]
+            and words[3] == "hour"
+        )
         parts = [p for p in PART_NAMES if p in header]
         if wetspa:  # by position, as WetSpa does
             delim, header, parts = None, words, list(PART_NAMES[:4])
@@ -108,7 +116,8 @@ def _times_with_values(
                 return None
         value, stations = value_column.lower(), station_column.lower()
         where = None  # the column that names the station of a row
-        if value in header and not wetspa and (station is None or stations in header):
+        by_row = layout == "long" or (layout is None and stations in header)
+        if value in header and by_row and stations in header:
             columns = [header.index(value)]
             where = header.index(stations) if station is not None else None
         else:

@@ -62,6 +62,12 @@ def test_days_of_one_station(tmp_path):
     table = tmp_path / "q.txt"
     table.write_text("year month day hour x y\n2001 1 1 0 1 -999\n2001 1 2 0 1 5\n2001 1 3 0 1 5\n")
     assert covered_days(table, station="2") == late
+    # A wide table can look like another layout.
+    wide.write_text("date,station,value\n2001-01-01,3,\n2001-01-02,5,6\n2001-01-03,5,6\n")
+    assert covered_days(wide, station="value", layout="wide") == late
+    table.write_text("year month day hour Q_out\n2001 1 2 0 3\n2001 1 3 0 4\n")
+    assert covered_days(table, station="Q_out", layout="wide") == late
+    assert covered_days(table, station="1", layout="wetspa") == late
     folder = tmp_path / "files"
     folder.mkdir()
     (folder / "a.csv").write_text("date,q\n2001-01-01,1\n2001-01-02,1\n")
