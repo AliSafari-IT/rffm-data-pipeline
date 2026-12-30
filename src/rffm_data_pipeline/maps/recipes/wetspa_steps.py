@@ -7,8 +7,9 @@ from typing import Any
 
 import numpy as np
 
-from .. import tables
-from ..steps import Made, MapInfo, Option, Step, StepError, Work
+from .. import tables, zones
+from ..basin_steps import main_station, subbasin_grid
+from ..steps import Column, Made, MapInfo, Option, Step, StepError, Table, Work
 from . import wetspa as w
 
 WETSPA_MAPS = {
@@ -91,32 +92,97 @@ def _moisture(work: Work) -> Made:
     return Made(maps={"moisture": w.moisture_map(work.terrain, opts)[0]})
 
 
-def _forcing(work: Work) -> Made:
-    from ...forcing import build_forcing
-    from ...forcing.config import ForcingConfig
+#: The averages of the old program mean.f90, in the order and with the heads of its mean.txt.
+MEAN_TXT = (
+    "runoff_co", "slope", "conductivity", "porosity", "fieldcap", "poreindex", "wiltingpoint",
+    "residual", "interc_max", "interc_min", "depression", "rootdepth",
+)  # fmt: skip
+MEAN_TXT_HEAD = (
+    "     No   runoff slope   conduc   poroci  fieldc  porein  wilting residu".ljust(75)
+    + "in_max  in_min  depres  rootde Thie_p Thie_e Thie_t  imp  area  elevation"
+)
+ALSO_AVERAGED = ("maxsatur", "v_fraction", "lai_max", "lai_min", "t0_h", "delta_h", "t0_s",
+                 "delta_s")  # fmt: skip
+#: Capillary part of the runoff coefficient per conductivity (mm/h), as mean.f90 has it.
+PERVIOUS_RUNOFF = ((100, 0.14), (50, 0.18), (20, 0.21), (10, 0.24), (5, 0.28), (4, 0.31),
+                   (3, 0.34), (2, 0.38), (1.3, 0.41), (1, 0.44), (0.5, 0.48))  # fmt: skip
 
-    if "forcing" not in work.project.raw:
-        raise StepError("choose the period and the files with the measured series first")
-    result = build_forcing(ForcingConfig.from_dict(work.project.raw, work.root))
-    report = result.report
-    made = Made(
-        facts=[("Period", f"{report['first_row']} to {report['last_row']}"),
-               ("Time steps", f"{report['steps']:,} of {report['dt_hours']} h")]
-    )  # fmt: skip
-    for name, info in report["tables"].items():
-        if info["variable"] == "discharge":
-            made.facts.append((name, f"{info['missing_steps']} steps without a measurement"))
-        else:
-            filled = sum(sum(c["filled"].values()) for c in info["columns"])
-            text = f"{len(info['columns'])} stations, {filled} missing values filled"
-            made.facts.append((name, text))
-        made.notes += [f"{name}: {warning}" for warning in info["qc_warnings"]]
-    root = work.root
-    made.files = [
-        p.resolve().relative_to(root).as_posix()
-        for p in (*result.tables.values(), result.manifest)
-        if p.resolve().is_relative_to(root)
-    ]
+
+def paved_share(
+    sheds: np.ndarray, n: int, runoff: np.ndarray, interc: np.ndarray, conductivity: np.ndarray
+) -> np.ndarray:
+    """The impervious share of each subbasin, as mean.f90 finds it.
+
+    A cell is urban when it holds no rain on leaves. One paved share for all urban cells follows
+    from the urban cell with the smallest runoff coefficient.
+    """
+    f = np.float32
+    urban = (sheds > 0) & (runoff < 1) & (interc < 0.01)
+    if not urban.any():
+        return np.zeros(n)
+    cell = np.argmin(np.where(urban, runoff, np.inf))
+    k, speed = f(runoff.ravel()[cell]), conductivity.ravel()[cell]
+    pervious = f(next((c for limit, c in PERVIOUS_RUNOFF if speed > limit), 0.51))
+    paved = int((k - pervious) / (f(1) - pervious) * f(100)) / 100
+    return zones.count(np.where(urban, sheds, 0), n) / zones.count(sheds, n) * paved
+
+
+def _averages(work: Work) -> Made:
+    from ..grid import read_ascii
+    from ..terrain import load_base_map
+
+    sheds, n = subbasin_grid(work)
+    lat = work.lattice
+    maps = {}
+    for name in (*MEAN_TXT, "elevation", *ALSO_AVERAGED):
+        path = work.project.path_of(name)
+        if not path.exists():
+            raise StepError(f"there is no {path.name}; run the step that makes it again")
+        maps[name] = read_ascii(path).as_float()
+    made = Made(shown={"watershed": work.whole(sheds)})
+    columns = [Column("subbasin", "Subbasin"), Column("area_km2", "Area", "km²")]
+    area = zones.count(sheds, n) * lat.cell_area / 1e6
+    values: dict[str, np.ndarray] = {}
+    info = work.project.map_info
+    for name, data in maps.items():
+        values[name] = zones.mean(sheds, data, n)
+        columns.append(Column(name, info[name].title, info[name].unit))
+        holes = int(((sheds > 0) & np.isnan(data)).sum())
+        if holes:
+            made.notes.append(
+                f"{name}.asc has no value in {holes:,} cells of the catchment; the averages leave "
+                "them out"
+            )
+    paved = paved_share(sheds, n, maps["runoff_co"], maps["interc_max"], maps["conductivity"])
+    columns.append(Column("impervious", "Impervious share"))
+    shown = [np.arange(1, n + 1), area, *values.values(), paved]
+
+    own = work.project.raw.get("averages", {}).get("map")
+    if own:
+        path = work.root / own
+        grid = load_base_map(path)
+        if not grid.lattice.same_as(lat):
+            raise StepError(f"{own} is on another grid than the elevation map")
+        columns.append(Column("own_map", f"Your map {path.name}"))
+        shown.append(zones.mean(sheds, grid.as_float(), n))
+    rows = [list(row) for row in zip(*shown, strict=True)]
+    title = "Average of each map per subbasin"
+    made.tables["averages"] = Table(title, columns, rows, per_subbasin=True)
+
+    stations = [main_station(work, key, sheds, n) for key in "pet"]
+    lines = [MEAN_TXT_HEAD.ljust(149)]
+    for s in range(n):
+        lines.append(
+            f"{s + 1:7d}"
+            + "".join(f"{values[name][s]:8.3f}" for name in MEAN_TXT)
+            + "".join(f"{station[s]:7d}" for station in stations)
+            + f"{paved[s]:8.3f}{area[s]:8.3f}{values['elevation'][s]:9.3f}"
+        )
+    mean = work.cfg.output_dir / "mean.txt"
+    mean.write_text("\n".join(lines) + "\n")
+    if mean.resolve().is_relative_to(work.root):
+        made.files = [mean.resolve().relative_to(work.root).as_posix()]
+    made.facts = [("Averages", f"{len(columns) - 2} values for each of {n} subbasins")]
     return made
 
 
@@ -139,20 +205,7 @@ def _package(work: Work) -> Made:
     return made
 
 
-LAYOUTS = ("long", "wide", "files", "wetspa")
-LAYOUT_HELP = (
-    "long: a row per station and time. wide: a column per station. files: a file per station. "
-    "wetspa: a table of WetSpa"
-)
-
-
-def _series(section: str, what: str, unit: str) -> tuple[Option, Option]:
-    return (
-        Option(f"forcing.{section}.series", what, "file", unit=unit),
-        Option(f"forcing.{section}.layout", f"{what}: layout", "choice", choices=LAYOUTS,
-               help=LAYOUT_HELP),
-    )  # fmt: skip
-
+GROUP = "WetSpa model"
 
 WETSPA_STEPS = (
     Step(
@@ -164,6 +217,7 @@ WETSPA_STEPS = (
         needs=("outlet",),
         reads=("inputs.soil",),
         uses=("translate.soil",),
+        group=GROUP,
     ),
     Step(
         "landuse",
@@ -173,6 +227,7 @@ WETSPA_STEPS = (
         needs=("outlet",),
         reads=("inputs.landuse",),
         uses=("translate.landuse",),
+        group=GROUP,
     ),
     Step(
         "runoff",
@@ -184,6 +239,7 @@ WETSPA_STEPS = (
         options=(
             Option("wetspa.impervious", "Paved share of towns", "number", 0.30, min=0, max=1),
         ),
+        group=GROUP,
     ),
     Step(
         "routing",
@@ -200,6 +256,7 @@ WETSPA_STEPS = (
             Option("wetspa.channel_manning.highest_order", "Roughness of the largest river",
                    "number", 0.025, "s/m^(1/3)", min=0.005, max=1),
         ),
+        group=GROUP,
     ),
     Step(
         "moisture",
@@ -213,27 +270,20 @@ WETSPA_STEPS = (
                    min=0, max=1),
         ),
         optional=True,
+        group=GROUP,
     ),
     Step(
-        "forcing",
-        "Weather and flow series",
-        "Brings rainfall, evapotranspiration, temperature and measured flow to the time step of "
-        "the model, checks them and fills gaps.",
-        _forcing,
-        needs=("thiessen",),
+        "averages",
+        "Averages per subbasin (mean)",
+        "The average of every parameter map over each subbasin, as mean.f90 made them for the "
+        "semi-distributed model. It also writes mean.txt in the old layout.",
+        _averages,
+        needs=("subcatchments", "thiessen", "runoff", "routing"),
         options=(
-            Option("forcing.start", "First day", "date", required=True),
-            Option("forcing.end", "Last day", "date", required=True),
-            *_series("precipitation", "Rainfall", "mm"),
-            *_series("pet", "Potential evapotranspiration", "mm"),
-            *_series("temperature", "Temperature", "°C"),
-            Option("forcing.discharge.0.series", "Measured flow at the outlet", "file",
-                   unit="m³/s"),
-            Option("forcing.discharge.0.layout", "Measured flow: layout", "choice",
-                   choices=LAYOUTS, help=LAYOUT_HELP),
-            Option("forcing.discharge.0.station", "Measured flow: name of the gauge", "text",
-                   help="As the file names it"),
+            Option("averages.map", "Another map to average", "file",
+                   help="Any .asc map on the same grid"),
         ),
+        group=GROUP,
     ),
     Step(
         "package",
@@ -242,5 +292,6 @@ WETSPA_STEPS = (
         "this you can calibrate.",
         _package,
         needs=("runoff", "routing", "forcing"),
+        group=GROUP,
     ),
 )  # fmt: skip

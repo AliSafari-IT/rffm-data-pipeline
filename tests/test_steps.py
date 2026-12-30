@@ -180,7 +180,7 @@ def test_new_project_from_a_folder_with_maps(basin, tmp_path):
     Project(basin).run("forcing", series)
     assert Project(basin).done["forcing"]["facts"][1] == ["Time steps", "31 of 24 h"]
     [entry] = list_projects(tmp_path)["projects"]
-    assert entry["path"] == "basin/maps.toml" and entry["done"] == 7 and entry["steps"] == 16
+    assert entry["path"] == "basin/maps.toml" and entry["done"] == 7 and entry["steps"] == 19
 
 
 def test_command_line(basin, tmp_path, capsys):
