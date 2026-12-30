@@ -49,8 +49,8 @@ INTERMEDIATE = {
 INPUT_SUFFIXES = {".asc", ".tif", ".tiff", ".geojson", ".json", ".shp", ".gpkg", ".csv", ".txt"}
 MAX_FILES = 300
 #: Settings of a table in ``[forcing]`` that say how its times and missing values are read.
-SERIES_SETTINGS = ("time_column", "time_format", "value_column", "missing_values",
-                   "time_shift_hours", "timestamp")  # fmt: skip
+SERIES_SETTINGS = ("time_column", "time_format", "station_column", "value_column",
+                   "missing_values", "time_shift_hours", "timestamp")  # fmt: skip
 #: What every model of the project shares (:mod:`.basin_steps`), in the folder of the project.
 DATA_FOLDER = "basin-data"
 
@@ -851,7 +851,13 @@ class Project:
         for section in forcing.values() if isinstance(forcing, dict) else ():
             for table in section if isinstance(section, list) else [section]:
                 if isinstance(table, dict) and isinstance(table.get("series"), str):
-                    used[table["series"]] = {k: table[k] for k in SERIES_SETTINGS if k in table}
+                    if table["series"] in used:
+                        continue  # the first gauge is the outlet
+                    settings = {k: table[k] for k in SERIES_SETTINGS if k in table}
+                    # One file can hold many gauges, and only this one counts.
+                    if section is forcing.get("discharge") and table.get("station") is not None:
+                        settings["station"] = str(table["station"])
+                    used[table["series"]] = settings
         kept_in = self.folder / "series.json"
         try:
             before = json.loads(kept_in.read_text(encoding="utf-8"))

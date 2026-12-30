@@ -19,6 +19,7 @@ from .series import (
     parse_times,
     parts_to_times,
 )
+from .stations import station_id
 from .steps import StepError, infer_interval, resolve_timestamp
 
 SUFFIXES = (".csv", ".txt", ".csv.gz", ".txt.gz")
@@ -37,19 +38,27 @@ def covered_days(
     missing_values: Sequence[float] = (-9999, -999),
     time_shift_hours: float = 0,
     timestamp: str = "auto",
+    station: str | None = None,
+    station_column: str = "station",
 ) -> tuple[str, str] | None:
-    """The first and the last whole day with a value of any station, or None.
+    """The first and the last whole day with a value of ``station``, or None.
+
+    Without ``station`` a value of any station counts.
 
     ``path`` is a table in any layout of :mod:`.series`, or a folder with one per station.
     None means that it is no such table, or has no whole day. The file is read line by line.
     """
-    options = (time_column, time_format, value_column, missing_values)
+    options = (time_column, time_format, value_column, missing_values, station_column)
     try:
         if path.is_dir():
             files = [p for p in sorted(path.iterdir()) if p.suffix.lower() in (".csv", ".txt")]
+            if station is not None:  # a file for each station, with its name
+                files, station = [p for p in files if station_id(p.stem) == station], None
         else:
             files = [path]
-        found = [t for file in files if (t := _times_with_values(file, *options)) is not None]
+        found = [
+            t for file in files if (t := _times_with_values(file, station, *options)) is not None
+        ]
         if not found:
             return None
         times = np.unique(np.concatenate(found))
@@ -69,10 +78,12 @@ def covered_days(
 
 def _times_with_values(
     path: Path,
+    station: str | None,
     time_column: str | None,
     time_format: str | None,
     value_column: str,
     missing_values: Sequence[float],
+    station_column: str,
 ) -> np.ndarray | None:
     opener = gzip.open if path.suffix.lower() == ".gz" else open
     with opener(path, "rt", encoding="utf-8-sig") as file:
@@ -95,11 +106,21 @@ def _times_with_values(
             used, parts = [header.index(n) for n in names if n in header][:1], []
             if not used:
                 return None
-        value = value_column.lower()
-        if value in header and not wetspa:
+        value, stations = value_column.lower(), station_column.lower()
+        where = None  # the column that names the station of a row
+        if value in header and not wetspa and (station is None or stations in header):
             columns = [header.index(value)]
+            where = header.index(stations) if station is not None else None
         else:
             columns = [i for i in range(len(header)) if i not in used]
+            if station is not None:
+                # As the readers name them: WetSpa tables count their columns from 1.
+                names = _split(head, delim)
+                columns = [
+                    i
+                    for k, i in enumerate(columns, start=1)
+                    if (str(k) if wetspa else station_id(names[i])) == station
+                ]
 
         def known(text: str) -> bool:
             text = text.strip()
@@ -113,6 +134,8 @@ def _times_with_values(
             row = line.rstrip("\r\n").split(delim)
             if len(row) < len(header):
                 return None
+            if where is not None and station_id(row[where].strip()) != station:
+                continue
             time = tuple(row[i].strip() for i in used)
             if time not in found and any(known(row[i]) for i in columns):
                 found.add(time)
