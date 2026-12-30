@@ -181,7 +181,7 @@ def _subbasin_table(work: Work) -> Made:
     made.facts = [
         ("Subbasins", str(n)),
         ("Area", f"{area.sum():,.2f} km²"),
-        ("Smallest and largest", f"{area.min():.2f} and {area.max():.2f} km²"),
+        ("Smallest and largest", f"{area.min():.3g} and {area.max():.3g} km²"),
         ("Mean elevation", f"{np.nanmean(np.where(sheds > 0, work.elevation, np.nan)):,.0f} m"),
     ]
     return made
