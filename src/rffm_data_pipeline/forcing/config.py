@@ -5,7 +5,7 @@
     [forcing]
     dt_hours = 24                   # model time step (default: [project] dt_hours)
     start = "2001-01-01"            # start of the first step
-    end = "2001-12-31"              # start of the last step (inclusive)
+    end = "2001-12-31"              # start of the last step; a date: that whole day
     label = "start"                 # rows are dated by the start of their step, or "end"
     output_dir = "forcing"
 

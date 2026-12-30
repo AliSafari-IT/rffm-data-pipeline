@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from ..forcing import days
 from . import d8, grids, project_file
 from .config import ProjectConfig
 from .grid import NODATA, Grid, Lattice, read_ascii, write_ascii
@@ -47,6 +48,9 @@ INTERMEDIATE = {
 #: Files that can be chosen as an input.
 INPUT_SUFFIXES = {".asc", ".tif", ".tiff", ".geojson", ".json", ".shp", ".gpkg", ".csv", ".txt"}
 MAX_FILES = 300
+#: Settings of a table in ``[forcing]`` that say how its times and missing values are read.
+SERIES_SETTINGS = ("time_column", "time_format", "value_column", "missing_values",
+                   "time_shift_hours", "timestamp")  # fmt: skip
 #: What every model of the project shares (:mod:`.basin_steps`), in the folder of the project.
 DATA_FOLDER = "basin-data"
 
@@ -812,7 +816,10 @@ class Project:
                                 "required",
                             )},
                             "choices": list(o.choices),
-                            "value": values[o.key],
+                            # The page asks for a day; maps.toml can hold its time as well.
+                            "value": values[o.key][:10]
+                            if o.type == "date" and isinstance(values[o.key], str)
+                            else values[o.key],
                         }
                         for o in step.options
                     ],
@@ -829,8 +836,50 @@ class Project:
             "model": self.config.model,
             "crs": self.config.crs,
             "steps": steps,
-            "files": self.input_files(),
+            "files": (files := self.input_files()),
+            "series": self.series_days(files),
         }
+
+    def series_days(self, files: list[str]) -> dict[str, list[str]]:
+        """The first and last day of each file or folder with measured series.
+
+        Long files take seconds to read, so the answer is kept until the file changes.
+        """
+        # A file that the project uses already is read with its settings.
+        used: dict[str, dict[str, Any]] = {}
+        forcing = self.raw.get("forcing", {})
+        for section in forcing.values() if isinstance(forcing, dict) else ():
+            for table in section if isinstance(section, list) else [section]:
+                if isinstance(table, dict) and isinstance(table.get("series"), str):
+                    used[table["series"]] = {k: table[k] for k in SERIES_SETTINGS if k in table}
+        kept_in = self.folder / "series.json"
+        try:
+            before = json.loads(kept_in.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            before = {}
+        if not isinstance(before, dict):
+            before = {}
+        now: dict[str, Any] = {}
+        for name in dict.fromkeys([*(f for f in files if days.is_table(f)), *used]):
+            path, settings = self.root / Path(name).expanduser(), used.get(name, {})
+            inside = sorted(path.iterdir()) if path.is_dir() else []
+            key = json.loads(
+                json.dumps([[_stamp(path), *map(_stamp, inside)], settings], default=str)
+            )
+            old = before.get(name)
+            if isinstance(old, dict) and old.get("key") == key:
+                now[name] = old
+            else:
+                now[name] = {"key": key, "days": days.covered_days(path, **settings)}
+        if now != before:
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                new = kept_in.with_name("series.new.json")
+                new.write_text(json.dumps(now), encoding="utf-8")
+                new.replace(kept_in)
+            except OSError:
+                pass  # it is only read again the next time
+        return {name: list(each["days"]) for name, each in now.items() if each["days"]}
 
     def input_files(self) -> list[str]:
         """Files in the project that can be chosen as an input."""
@@ -993,7 +1042,9 @@ def list_files(root: Path, leave_out: set[Path] = frozenset()) -> list[str]:
             if path.is_dir():
                 if depth < 3 and path.resolve() not in leave_out:
                     look(path, depth + 1)
-            elif path.suffix.lower() in INPUT_SUFFIXES and path.name != project_file.CHOICES_NAME:
+            elif path.name != project_file.CHOICES_NAME and (
+                path.suffix.lower() in INPUT_SUFFIXES or days.is_table(path.name)
+            ):
                 found.append(path.relative_to(root).as_posix())
 
     look(root, 0)

@@ -82,6 +82,13 @@ is never changed. All commands of `rffm-maps` read both files, and a choice wins
 
 A file must lie in the folder of the project.
 
+A day without a time, as `forcing.end`, is a whole day: with hourly steps the last one starts at
+23:00.
+
+The state of a project (`project` in the results file) has the first and last whole day of each
+file with measured series, in `series`: `{"series/precip.csv.gz": ["1995-10-01", "2006-09-30"]}`.
+A day counts when any station has a value. The files are read once, and again when they change.
+
 ## What must be done again
 
 `rffm-maps step` remembers which options and files each step used, in `.steps/` in the folder of

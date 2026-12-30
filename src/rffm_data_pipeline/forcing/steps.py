@@ -25,7 +25,10 @@ class Steps:
 
     @classmethod
     def between(cls, start: str, end: str, dt_hours: int) -> Steps:
-        """Steps whose starts run from ``start`` to ``end`` inclusive."""
+        """Steps whose starts run from ``start`` to ``end`` inclusive.
+
+        An ``end`` without a time is a whole day: with hourly steps the last one starts at 23:00.
+        """
         s = np.datetime64(start.replace(" ", "T"), "m")
         e = np.datetime64(end.replace(" ", "T"), "m")
         dt = int(dt_hours) * 60
@@ -34,6 +37,8 @@ class Steps:
         if e < s:
             raise StepError(f"end {end} is before start {start}")
         span = int((e - s) / np.timedelta64(1, "m"))
+        if dt < 1440 and len(end.strip()) == 10:
+            span = (span + 1440) // dt * dt - dt
         if span % dt:
             raise StepError(f"end {end} is not a whole number of steps after start {start}")
         return cls(s, dt, span // dt + 1)
