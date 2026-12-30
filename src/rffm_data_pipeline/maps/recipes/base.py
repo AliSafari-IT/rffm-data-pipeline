@@ -61,6 +61,10 @@ class Recipe:
         """Title and unit of the maps of this model."""
         return {}
 
+    def class_names(self, options: dict[str, Any], table_dirs: list[Path]) -> dict[str, dict]:
+        """``{"landuse": {number: name}, "soil": ...}`` in the numbers of the model."""
+        return {}
+
     def build(self, inputs: RecipeInputs) -> RecipeOutput:  # pragma: no cover - interface
         raise NotImplementedError
 

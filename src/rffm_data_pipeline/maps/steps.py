@@ -9,12 +9,13 @@ the output folder, named and placed as ``prepare`` does. Beside them ``.steps/``
 exact arrays and ``steps.json``: when each step ran, with which options and files. From that
 follows what must be done again after a change.
 
-The steps up to the Thiessen maps serve every model. A model adds its own through its
+The steps here and in :mod:`.basin_steps` serve every model. A model adds its own through its
 recipe (``Recipe.steps``).
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import re
@@ -46,6 +47,8 @@ INTERMEDIATE = {
 #: Files that can be chosen as an input.
 INPUT_SUFFIXES = {".asc", ".tif", ".tiff", ".geojson", ".json", ".shp", ".gpkg", ".csv", ".txt"}
 MAX_FILES = 300
+#: What every model of the project shares (:mod:`.basin_steps`), in the folder of the project.
+DATA_FOLDER = "basin-data"
 
 
 class StepError(ValueError):
@@ -128,11 +131,65 @@ def inside_project(root: Path, value: str, label: str) -> Path:
     return full
 
 
+@dataclass(frozen=True)
+class Column:
+    key: str  # its name in the CSV file
+    label: str
+    unit: str = ""
+
+
+#: Rows of a table that the website gets. The file has them all.
+MAX_ROWS = 3000
+
+
+@dataclass
+class Table:
+    """A table for the person, also written as ``<name>.csv`` beside the maps."""
+
+    title: str
+    columns: list[Column]
+    rows: list[list[Any]]  # numbers, texts, or None for no value
+    #: The first column holds the numbers of ``watershed.asc``, so a map can show the others.
+    per_subbasin: bool = False
+
+    def __post_init__(self) -> None:
+        self.rows = [[_cell(v) for v in row] for row in self.rows]
+
+    def write(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = path.with_name(path.name + ".new")
+        with open(new, "w", newline="", encoding="utf-8") as file:
+            out = csv.writer(file, lineterminator="\n")
+            out.writerow([c.key for c in self.columns])
+            out.writerows([["" if v is None else v for v in row] for row in self.rows])
+        new.replace(path)
+
+    def as_json(self, name: str, file: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "title": self.title,
+            "file": file,
+            "per_subbasin": self.per_subbasin,
+            "columns": [{"key": c.key, "label": c.label, "unit": c.unit} for c in self.columns],
+            "rows": self.rows[:MAX_ROWS],
+            "total": len(self.rows),
+        }
+
+
+def _cell(value: Any) -> Any:
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int | np.integer):
+        return int(value)
+    return float(f"{value:.7g}") if math.isfinite(value) else None
+
+
 @dataclass
 class Made:
     """What a step made: maps, and short facts and notes for the person."""
 
     maps: dict[str, Grid] = field(default_factory=dict)
+    tables: dict[str, Table] = field(default_factory=dict)
     #: Maps to show that are no result, such as an input map. They are not written.
     shown: dict[str, Grid] = field(default_factory=dict)
     facts: list[tuple[str, str]] = field(default_factory=list)
@@ -154,6 +211,8 @@ class Step:
     #: Settings of other steps that it uses.
     uses: tuple[str, ...] = ()
     optional: bool = False
+    #: The part of the preparation it belongs to. Steps of one part follow each other.
+    group: str = ""
 
 
 @dataclass(frozen=True)
@@ -164,6 +223,9 @@ class MapInfo:
     lines: bool = False
     log: bool = False
 
+
+FILES, TERRAIN = "Your maps", "Terrain and rivers"
+SERIES, BASIN = "Weather and flow", "Basin data for every model"
 
 TERRAIN_MAPS = {
     "input_elevation": MapInfo("Elevation, as given", "m"),
@@ -541,6 +603,7 @@ COMMON_STEPS = (
             Option("inputs.soil", "Soil map", "file",
                    help="The 12 USDA texture classes of WetSpa"),
         ),
+        group=FILES,
     ),
     Step(
         "fill",
@@ -550,6 +613,7 @@ COMMON_STEPS = (
         _fill,
         needs=("inputs",),
         reads=("inputs.elevation",),
+        group=TERRAIN,
     ),
     Step(
         "flowdir",
@@ -557,6 +621,7 @@ COMMON_STEPS = (
         "Water leaves each cell to its steepest lower neighbour (D8, in ArcInfo codes 1 to 128).",
         _flow_direction,
         needs=("fill",),
+        group=TERRAIN,
     ),
     Step(
         "flowacc",
@@ -564,6 +629,7 @@ COMMON_STEPS = (
         "Counts the cells whose water passes through each cell. Rivers have high numbers.",
         _flow_accumulation,
         needs=("flowdir",),
+        group=TERRAIN,
     ),
     Step(
         "outlet",
@@ -577,6 +643,7 @@ COMMON_STEPS = (
                    help="Click on the river in the map of the flow accumulation"),
             Option("terrain.outlet_snap", "Search distance", "whole", 5, "cells", min=0, max=500),
         ),
+        group=TERRAIN,
     ),
     Step(
         "streams",
@@ -588,6 +655,7 @@ COMMON_STEPS = (
         options=(
             Option("terrain.stream_threshold", "Threshold", "number", 100.0, "cells", min=1),
         ),
+        group=TERRAIN,
     ),
     Step(
         "subcatchments",
@@ -602,6 +670,7 @@ COMMON_STEPS = (
             Option("terrain.gauges", "Gauges inside the catchment", "file",
                    help="Points where a link must end"),
         ),
+        group=TERRAIN,
     ),
     Step(
         "slope",
@@ -612,6 +681,7 @@ COMMON_STEPS = (
         options=(
             Option("terrain.min_slope", "Smallest slope", "number", 0.01, "%", min=0, max=100),
         ),
+        group=TERRAIN,
     ),
     Step(
         "thiessen",
@@ -625,6 +695,7 @@ COMMON_STEPS = (
             Option("inputs.stations.e", "Evapotranspiration stations", "file"),
             Option("inputs.stations.t", "Temperature stations", "file"),
         ),
+        group=SERIES,
     ),
 )  # fmt: skip
 
@@ -643,8 +714,13 @@ class Project:
         self.config = ProjectConfig.from_dict(self.raw, self.root)
         self.folder = self.config.output_dir / STATE_FOLDER
         recipe = get_recipe(self.config.model)
-        self.steps: dict[str, Step] = {s.name: s for s in (*COMMON_STEPS, *recipe.steps())}
+        from .basin_steps import BASIN_STEPS
+
+        steps = (*COMMON_STEPS, *BASIN_STEPS, *recipe.steps())
+        self.recipe = recipe
+        self.steps: dict[str, Step] = {s.name: s for s in steps}
         self.map_info = {**TERRAIN_MAPS, **recipe.map_info()}
+        self.shown_tables: list[dict[str, Any]] = []
 
     def step(self, name: str) -> Step:
         try:
@@ -724,6 +800,7 @@ class Project:
                     "name": name,
                     "title": step.title,
                     "about": step.about,
+                    "group": step.group,
                     "optional": step.optional,
                     "needs": list(step.needs),
                     "status": status,
@@ -740,8 +817,9 @@ class Project:
                         for o in step.options
                     ],
                     "done": was and {
-                        k: was[k] for k in ("at", "seconds", "maps", "files", "facts", "notes",
-                                            "info")
+                        **{k: was[k] for k in ("at", "seconds", "maps", "files", "facts",
+                                               "notes", "info")},
+                        "tables": was.get("tables", {}),  # not there in older projects
                     },
                 }
             )  # fmt: skip
@@ -757,7 +835,7 @@ class Project:
     def input_files(self) -> list[str]:
         """Files in the project that can be chosen as an input."""
         own = {self.config.output_dir.resolve(), (self.root / "run").resolve(),
-               (self.root / "forcing").resolve()}  # fmt: skip
+               (self.root / "forcing").resolve(), (self.root / DATA_FOLDER).resolve()}  # fmt: skip
         return list_files(self.root, own)
 
     # Doing something
@@ -786,7 +864,8 @@ class Project:
             raise
 
     def run(self, name: str, choices: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        """Carry out one step and return the previews of its maps."""
+        """Carry out one step and return the previews of its maps. ``shown_tables`` gets its
+        tables."""
         step = self.step(name)
         self.choose(step, choices or {})
         step = self.step(name)
@@ -811,6 +890,16 @@ class Project:
             path = self.path_of(map_name)
             write_ascii(path, grid)
             files.append(_relative(path, self.root))
+        tables = {}
+        for table_name, table in made.tables.items():
+            path = self.config.output_dir / f"{table_name}.csv"
+            table.write(path)
+            files.append(_relative(path, self.root))
+            data = table.as_json(table_name, files[-1])
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self._table_file(table_name).write_text(json.dumps(data), encoding="utf-8")
+            tables[table_name] = {"title": table.title, "file": files[-1]}
+            self.shown_tables.append(data)
         everything = {**made.shown, **made.maps}
         for map_name in everything:
             stats[map_name] = self.describe_map(map_name, map_name in made.maps)
@@ -822,6 +911,7 @@ class Project:
             "inputs": inputs,
             "after": {n: self.done[n]["id"] for n in step.needs if n != "inputs"},
             "maps": stats,
+            "tables": tables,
             "files": files + made.files,
             "facts": [list(f) for f in made.facts],
             "notes": made.notes,
@@ -829,6 +919,9 @@ class Project:
         }
         self._save_done()
         return [self.preview(n, g) for n, g in everything.items()]
+
+    def _table_file(self, name: str) -> Path:
+        return self.folder / f"table_{name}.json"
 
     def path_of(self, map_name: str) -> Path:
         folder = self.config.output_dir
@@ -851,10 +944,18 @@ class Project:
         return {**preview(name, grid, info.kind, info.lines), **about}
 
     def look(self, names: list[str]) -> list[dict[str, Any]]:
-        """Previews of maps that earlier steps wrote."""
+        """Previews of maps that earlier steps wrote. A name can also be one of a table, which
+        goes to ``shown_tables``."""
         written = {n for was in self.done.values() for n, m in was["maps"].items() if m["file"]}
+        tables = {n for was in self.done.values() for n in was.get("tables", {})}
         out = []
         for name in names:
+            if name in tables:
+                try:
+                    self.shown_tables.append(json.loads(self._table_file(name).read_text()))
+                except (OSError, ValueError):
+                    raise StepError(f"the table {name} is gone; run its step again") from None
+                continue
             if name not in written:
                 raise StepError(f"there is no map {name!r} yet")
             kind = self.map_info.get(name, MapInfo(name)).kind
@@ -871,6 +972,7 @@ def answer(project: Project, step: str, previews: list[dict[str, Any]]) -> dict[
         "step": step,
         "project": project.describe(),
         "previews": previews,
+        "tables": project.shown_tables,
     }
 
 

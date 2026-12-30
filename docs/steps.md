@@ -31,17 +31,48 @@ rffm-maps step my-basin new --choices choices.json
 | `subcatchments` | `link`, `watershed` | `terrain.subcatchment_threshold`, `terrain.gauges` |
 | `slope` | `slope` | `terrain.min_slope` |
 | `thiessen` | `thiessen_p`, `thiessen_e`, `thiessen_t` | `inputs.stations.p`, `.e`, `.t` |
+| `forcing` | `P.txt`, `PET.txt`, `T.txt`, `Q.txt` | `[forcing]` |
+| `basin_table` | `subbasins.csv`, `station_weights.csv` | |
+| `basin_data` | the folder `basin-data` | `periods.calibration_start`, `_end`, `periods.validation_start`, `_end` |
 | `soil` | `conductivity`, `porosity`, `fieldcap`, `residual`, `poreindex`, `wiltingpoint`, `maxsatur` | |
 | `landuse` | `rootdepth`, `v_fraction`, `interc_max`, `interc_min`, `lai_max`, `lai_min` | |
 | `runoff` | `runoff_co`, `depression` | `wetspa.impervious` |
 | `routing` | `radius`, `manning`, `velocity`, `t0_h`, `delta_h`, `t0_s`, `delta_s` | `wetspa.radius_frequency`, `wetspa.channel_manning` |
 | `moisture` (optional) | `moisture` | `wetspa.initial_moisture.min_saturation` |
-| `forcing` | `P.txt`, `PET.txt`, `T.txt`, `Q.txt` | `[forcing]` |
+| `averages` | `averages.csv`, `mean.txt` | `averages.map` |
 | `package` | `run/wetspa.json` and all it needs | |
 
-The names of the maps are those that WetSpa reads. The steps up to `thiessen` are the same for
+The names of the maps are those that WetSpa reads. The steps up to `basin_data` are the same for
 every model. The later ones come from the recipe of the model (`Recipe.steps`), so another model
 adds its own steps there and gets the website pages with them.
+
+## Averages per subbasin
+
+`averages` does what `mean.f90` of the old WetSpa did: the average of each parameter map over
+each subbasin of `watershed.asc`. `averages.csv` has all maps, and `mean.txt` has the old layout.
+`averages.map` adds any other `.asc` map on the same grid. The averages were checked against
+`mean.f90` itself on the synthetic basin: they differ by at most 0.001, because it adds in single
+precision. One thing differs on purpose. `mean.txt` names the station with the most cells in a
+subbasin. `mean.f90` compares a number of cells with the number of a station there, so it often
+names another one.
+
+WetSpa of rffm-wetspa makes its own averages from the maps, so it does not read these files. They
+are for looking, for the old programs and for other models.
+
+## Basin data for every model
+
+`basin_data` writes one set of data that any model can start from, so that models can be compared
+on the same subbasins, weather, measured flow and years:
+
+| File in `basin-data/` | Content |
+|---|---|
+| `basin.json` | name, coordinate system, area, time step, calibration and validation period, SHA-256 of each file (`format` `rffm-basin-data`, `schema` 1) |
+| `subbasins.csv` | area, elevation, slope, length of streams, where it flows to, main stations, % of each land use and soil |
+| `station_weights.csv` | share of the cells of a subbasin that each station has |
+| `precipitation_subbasins.csv`, `pet_subbasins.csv`, `temperature_subbasins.csv` | a column per subbasin, a row per step, weighted by the Thiessen polygons |
+| `catchment.csv` | the same for the whole catchment, and the measured flow in m³/s and mm |
+
+A missing value is empty. The periods hold whole days, first and last day included.
 
 ## Options
 
@@ -83,6 +114,7 @@ Lowering the elevation under roads or canals (`[[terrain.drainage]]`) always nee
 ## Results file
 
 `-o FILE` writes what the website shows (`format` `rffm-map-step`, `schema` 1): the project with
-the status, options and facts of every step, and a preview of each map of this step. A preview is
+the status, options and facts of every step, and the tables and a preview of each map of this step.
+A table has at most 3,000 rows there; its CSV file has them all. A preview is
 the map itself thinned to at most 480 cells a side, see
 [preview.py](../src/rffm_data_pipeline/maps/preview.py). It holds no full paths of the computer.

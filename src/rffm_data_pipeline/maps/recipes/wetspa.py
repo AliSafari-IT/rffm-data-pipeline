@@ -113,6 +113,16 @@ class WetSpa(Recipe):
 
         return WETSPA_MAPS
 
+    def class_names(self, options: dict[str, Any], table_dirs: list[Path]) -> dict[str, dict]:
+        tabs, _ = _project_tables(merge_options(options), table_dirs)
+        columns = {"landuse": ("landuse_remap", "category", "cover"),
+                   "soil": ("soil_remap", "soiltype", "soil")}  # fmt: skip
+        # A table of a project can lack the names; nothing is calculated with them.
+        return {
+            key: {int(r[number]): str(r[name]) for r in tabs[table] if number in r and name in r}
+            for key, (table, number, name) in columns.items()
+        }
+
     def unknown_classes(
         self,
         landuse: np.ndarray | None,
