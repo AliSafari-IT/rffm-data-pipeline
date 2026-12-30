@@ -47,6 +47,34 @@ def test_hourly_values_are_stamped_at_their_end(tmp_path):
     assert covered_days(tmp_path / "gone.csv") is None
 
 
+def test_days_of_one_station(tmp_path):
+    late = ("2001-01-02", "2001-01-03")
+    wide = tmp_path / "wide.csv"
+    wide.write_text("date,Q_a,Q_b\n2001-01-01,1,\n2001-01-02,1,5\n2001-01-03,,5\n")
+    assert covered_days(wide) == ("2001-01-01", "2001-01-03")
+    assert covered_days(wide, station="Q_b") == late
+    assert covered_days(wide, station="Q_c") is None
+    long = tmp_path / "long.csv"
+    long.write_text(
+        "gauge,date,value\na,2001-01-01,1\nb,2001-01-02,1\nb,2001-01-03,1\na,2001-01-04,1\n"
+    )
+    assert covered_days(long, station="b", station_column="gauge") == late
+    table = tmp_path / "q.txt"
+    table.write_text("year month day hour x y\n2001 1 1 0 1 -999\n2001 1 2 0 1 5\n2001 1 3 0 1 5\n")
+    assert covered_days(table, station="2") == late
+    # A wide table can look like another layout.
+    wide.write_text("date,station,value\n2001-01-01,3,\n2001-01-02,5,6\n2001-01-03,5,6\n")
+    assert covered_days(wide, station="value", layout="wide") == late
+    table.write_text("year month day hour Q_out\n2001 1 2 0 3\n2001 1 3 0 4\n")
+    assert covered_days(table, station="Q_out", layout="wide") == late
+    assert covered_days(table, station="1", layout="wetspa") == late
+    folder = tmp_path / "files"
+    folder.mkdir()
+    (folder / "a.csv").write_text("date,q\n2001-01-01,1\n2001-01-02,1\n")
+    (folder / "b.csv").write_text("date,q\n2001-01-02,1\n2001-01-03,1\n")
+    assert covered_days(folder, station="b") == late
+
+
 def test_a_last_day_without_a_time_is_whole():
     assert Steps.between("2001-01-01", "2001-01-02", 1).n == 48
     assert Steps.between("2001-01-01", "2001-01-02", 6).n == 8

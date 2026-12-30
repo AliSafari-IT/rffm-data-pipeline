@@ -218,3 +218,22 @@ def test_the_last_day_is_whole_with_hourly_steps(basin):
     about = json.loads((basin / "basin-data" / "basin.json").read_text())
     assert about["steps"] == 31 * 24 and about["last_row"] == "2001-01-31T23:00"
     assert about["periods"]["validation"] == ["2001-01-16", "2001-01-31"]
+
+
+def test_days_of_the_gauge_of_the_project(basin):
+    file = basin / "series" / "discharge_hourly.csv"
+    lines = file.read_text().splitlines()
+    rows = [f"{r},{'' if r < '2001-01-10' else 1}" for r in lines[1:]]
+    file.write_text("\n".join([f"{lines[0]},Q_late", *rows]) + "\n")
+
+    def days():
+        return Project(basin).describe()["series"]["series/discharge_hourly.csv"]
+
+    assert days() == ["2001-01-01", "2001-01-31"]
+    toml = basin / "maps.toml"
+    toml.write_text(toml.read_text().replace('station = "Q_outlet"', 'station = "Q_late"'))
+    assert days() == ["2001-01-10", "2001-01-31"]
+    # Also when another table names the same file first.
+    text = toml.read_text().replace("series/pet_daily.csv", "series/discharge_hourly.csv")
+    toml.write_text(text)
+    assert days() == ["2001-01-10", "2001-01-31"]

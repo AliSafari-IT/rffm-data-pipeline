@@ -87,7 +87,8 @@ A day without a time, as `forcing.end`, is a whole day: with hourly steps the la
 
 The state of a project (`project` in the results file) has the first and last whole day of each
 file with measured series, in `series`: `{"series/precip.csv.gz": ["1995-10-01", "2006-09-30"]}`.
-A day counts when any station has a value. The files are read once, and again when they change.
+A day counts when any station has a value; for measured flow only the gauge in `station` counts.
+The files are read once, and again when they change.
 
 ## What must be done again
 
