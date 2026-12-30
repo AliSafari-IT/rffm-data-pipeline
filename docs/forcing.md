@@ -46,7 +46,7 @@ result.tables["P.txt"], result.report["tables"]["P.txt"]["columns"]
 [forcing]
 dt_hours = 24              # model step, whole hours (default: [project] dt_hours)
 start = "2001-01-01"       # start of the first step
-end = "2001-12-31"         # start of the last step (inclusive)
+end = "2001-12-31"         # start of the last step; without a time: that whole day
 label = "start"            # rows dated by the start of their step (as the legacy tables), or "end"
 output_dir = "forcing"
 

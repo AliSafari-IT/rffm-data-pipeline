@@ -167,3 +167,54 @@ def test_tables_in_the_results_file(basin, tmp_path):
     assert all(groups) and len(dict.fromkeys(groups)) == sum(
         a != b for a, b in zip(["", *groups], groups, strict=False)
     )
+
+
+def test_days_of_the_series(basin):
+    toml = basin / "maps.toml"
+    text = toml.read_text().replace('end = "2001-01-31"', 'end = "2001-01-31T00:00"')
+    toml.write_text(text)
+    about = Project(basin).describe()
+    january = ["2001-01-01", "2001-01-31"]
+    assert about["series"] == {
+        "series/discharge_hourly.csv": january,
+        "series/pet_daily.csv": january,
+        "series/precip_hourly.csv": january,
+        "series/temperature": january,
+        # On their own nothing says that their values are stamped at the start.
+        "series/temperature/1001.csv": ["2001-01-01", "2001-01-30"],
+        "series/temperature/1002.csv": ["2001-01-01", "2001-01-30"],
+    }
+    [forcing] = [s for s in about["steps"] if s["name"] == "forcing"]
+    # A field for a day cannot show a time.
+    assert [o["value"] for o in forcing["options"][:2]] == january
+
+    # A file is read again when it changed, and not otherwise.
+    pet = basin / "series" / "pet_daily.csv"
+    kept = basin / "maps" / ".steps" / "series.json"
+    kept.write_text(kept.read_text().replace("2001-01-31", "2001-01-30"))
+    pet.write_text("\n".join(pet.read_text().splitlines()[:11]) + "\n")
+    again = Project(basin).describe()["series"]
+    assert again["series/pet_daily.csv"] == ["2001-01-01", "2001-01-10"]
+    assert again["series/precip_hourly.csv"] == ["2001-01-01", "2001-01-30"]
+
+
+def test_the_last_day_is_whole_with_hourly_steps(basin):
+    toml = basin / "maps.toml"
+    text = toml.read_text().replace("dt_hours = 24", "dt_hours = 1")
+    text = text.replace('series = "series/pet_daily.csv"', 'series = "series/pet_hourly.csv"')
+    text = text.replace('series = "series/temperature"', 'series = "series/temperature_hourly"')
+    toml.write_text(text)
+    hours = np.arange("2001-01-01T01", "2001-02-01T01", dtype="datetime64[h]")
+    rows = [f"{h},0.1,0.1" for h in np.datetime_as_string(hours, unit="m")]
+    (basin / "series" / "pet_hourly.csv").write_text("\n".join(["time,1001,1002", *rows]))
+    folder = basin / "series" / "temperature_hourly"
+    folder.mkdir()
+    for old in (basin / "series" / "temperature").iterdir():
+        rows = [f"{h},4" for h in np.datetime_as_string(hours - np.timedelta64(1, "h"), unit="m")]
+        (folder / old.name).write_text("\n".join(["time,value", *rows]))
+    project = Project(basin)
+    project.run("forcing")
+    project.run("basin_data", dates("2001-01-05", "2001-01-15", "2001-01-16", "2001-01-31"))
+    about = json.loads((basin / "basin-data" / "basin.json").read_text())
+    assert about["steps"] == 31 * 24 and about["last_row"] == "2001-01-31T23:00"
+    assert about["periods"]["validation"] == ["2001-01-16", "2001-01-31"]
