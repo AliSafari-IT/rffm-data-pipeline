@@ -37,11 +37,14 @@ A change of a part of a class, such as 25 % of the grassland, is not possible ye
 | `landuse_before.asc`, `landuse.asc` | the land cover now and in the alternative, in the numbers of the model |
 | `landcover.json` | the choices, the subbasins that they led to, the transitions with cells and km², the average of each new map before and after, and the SHA-256 of every file (`format` `rffm-landcover`, `schema` 1) |
 
-To run it, give the folder to the model in place of its own maps: `inputs.grid_dir` in a run config
-of rffm-simulation-engine, or `grid_dir` in a settings file of WetSpa that `extends` the basin.
+To run it, give its `grids/` folder to the model in place of its own maps. `grid_dir` in
+`landcover.json` is that folder, from the project folder. Use it as `inputs.grid_dir` in a run config
+of rffm-simulation-engine, or as `grid_dir` in a settings file of WetSpa that `extends` the basin; there the path starts from the
+folder of that settings file.
 
 An alternative is never overwritten. The same choices for the same model give the one that is
-there, and other choices under that name are refused.
+there. Under that name, other choices are refused, and so is another table, translation or map of
+the model since then.
 
 ## What makes the comparison fair
 
@@ -50,7 +53,9 @@ there, and other choices under that name are refused.
   comparison as an effect of the land cover.
 - Every map in the model folder must still have the SHA-256 of `package.json`.
 - A second map must have a class in every chosen cell where the present map has one. Where the
-  present map is empty, the alternative is empty too, so both models have the same cells.
+  present map is empty, the alternative is empty too. The model can still count other cells, because
+  WetSpa leaves out cells without roots or runoff. `active_cells` has both numbers, and a note tells
+  when they differ.
 - A map of paved areas (`imperviousness.asc`) does not follow the land cover, so a model with one
   is refused.
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shutil
 import tempfile
@@ -148,7 +149,12 @@ def make(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
             "other subbasins or classes"
         )
     out = project.root / LANDCOVER_FOLDER / recipe["name"]
-    same = {"recipe": recipe, "selection": chosen, "source": source, "base": package["sha256"]}
+    # The new maps too: they tell of a change in a table or in the numbers of the second map.
+    maps = project.recipe.landcover_maps(work, after)
+    same = {
+        "recipe": recipe, "selection": chosen, "source": source, "base": package["sha256"],
+        "landuse": _content(after), "maps": {n: _content(g.data) for n, g in maps.items()},
+    }  # fmt: skip
     identity = hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()
     if out.exists() or out.is_symlink():
         manifest = _existing(out, identity)
@@ -156,7 +162,7 @@ def make(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
         manifest = _write(work, run, out, {
             "recipe": recipe, "identity": identity, "chosen": chosen, "source": source,
             "notes": notes, "before": before, "after": after, "changed": changed,
-            "sheds": sheds, "inside": inside, "package": package,
+            "sheds": sheds, "inside": inside, "package": package, "new": maps,
         })  # fmt: skip
     _show(project, manifest)
     project.map_info |= MAPS
@@ -206,7 +212,8 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
         raise StepError(f"the method {method} does not use {', '.join(sorted(wrong))}")
     if method == "convert":
         to = given.get("to")
-        if isinstance(to, bool) or not isinstance(to, int | float) or to != int(to) or to < 0:
+        number = isinstance(to, int | float) and not isinstance(to, bool) and math.isfinite(to)
+        if not number or to != int(to) or to < 0:
             raise StepError("New land cover: give the number of a class")
         recipe["from"] = _numbers(given.get("from"), "Land cover that changes")
         recipe["to"] = int(to)
@@ -341,8 +348,13 @@ def _model(project: Project) -> tuple[Work, Path, dict[str, Any]]:
             "the model has its own map of paved areas (imperviousness.asc), which does not follow "
             "the land cover. An alternative would keep the old paved areas, so it is not made"
         )
+    # An alternative copies every file there, also one that the preparation did not make.
+    grids = {
+        p.relative_to(run).as_posix(): _sha256(p)
+        for p in sorted((run / "grids").rglob("*"))
+        if p.is_file()
+    }
     base = {
-        "files": grids,
         "sha256": hashlib.sha256(json.dumps(grids, sort_keys=True).encode()).hexdigest(),
         "folder": _relative(run, project),
     }
@@ -367,7 +379,7 @@ def _write(work: Work, run: Path, out: Path, made: dict[str, Any]) -> dict[str, 
                     "alternative would differ in more than the land cover. The tables, the "
                     "settings or the program changed after the model was made. Run all steps again"
                 )
-        new = {f"{n}.asc": g for n, g in recipe.landcover_maps(work, made["after"]).items()}
+        new = {f"{n}.asc": g for n, g in made["new"].items()}
         for name in used:
             # A map without a value where the present one has it would drop cells from the model.
             lost = int((base[name].valid & ~new[name].valid).sum())
@@ -498,9 +510,15 @@ def read_manifest(folder: Path) -> dict[str, Any] | None:
     try:
         data = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
         fine = data["format"] == FORMAT and data["schema"] == SCHEMA and data["name"] == folder.name
-        return data if fine and isinstance(data["files"], dict) and data["identity"] else None
+        texts = all(isinstance(data[k], str) for k in ("created", "identity", "grid_dir"))
+        parts = all(isinstance(data[k], dict) for k in ("files", "recipe", "selection", "change"))
+        return data if fine and texts and parts and isinstance(data["notes"], list) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _content(values: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(values).tobytes()).hexdigest()
 
 
 def changed_files(folder: Path, manifest: dict[str, Any]) -> list[str]:

@@ -131,6 +131,46 @@ def test_the_same_again_is_the_same_one(basin):
         make(basin)
 
 
+def test_another_map_in_the_model_folder_is_another_model(basin):
+    make(basin)
+    shutil.copy(basin / "run/grids/slope.asc", basin / "run/grids/extra.asc")
+    with pytest.raises(StepError, match="already an alternative town"):
+        make(basin)
+    _, out, _ = make(basin, name="more")
+    assert (out / "grids" / "extra.asc").is_file()
+
+
+def test_other_numbers_for_the_same_second_map(basin, monkeypatch):
+    cover = read_ascii(basin / "data" / "landuse.asc", "int")
+    write_ascii(
+        basin / "data" / "future.asc",
+        cover.with_data(np.where(cover.data == 10, 1, cover.data)),
+    )
+    real = landcover.Work.classes_of
+    for to, fine in ((1, True), (1, True), (13, False)):
+
+        def classes(self, path, kind, tables, to=to):
+            found = real(self, path, kind, tables)
+            return np.where(found == 1, to, found) if path.name == "future.asc" else found
+
+        monkeypatch.setattr(landcover.Work, "classes_of", classes)
+        if fine:
+            by_map(basin, name="future", map="data/future.asc", subbasins="1-2")
+        else:
+            with pytest.raises(StepError, match="already an alternative future"):
+                by_map(basin, name="future", map="data/future.asc", subbasins="1-2")
+
+
+@pytest.mark.parametrize("field", ["created", "change", "notes", "grid_dir"])
+def test_a_damaged_alternative_is_not_listed(basin, field):
+    _, out, _ = make(basin)
+    file = out / landcover.MANIFEST
+    manifest = json.loads(file.read_text())
+    del manifest[field]
+    file.write_text(json.dumps(manifest))
+    assert landcover.alternatives(Project(basin)) == []
+
+
 def test_subbasins_above(basin):
     manifest, _, _ = make(basin, subbasins="4", upstream=True, from_="all")
     assert manifest["selection"]["subbasins"] == [2, 3, 4]
@@ -188,6 +228,8 @@ def test_numbers_of_the_second_map(basin):
         ({"from_": "5"}, "have no class 5"),
         ({"to": 40}, "the model has no class 40"),
         ({"to": True}, "give the number of a class"),
+        ({"to": float("inf")}, "give the number of a class"),
+        ({"to": float("nan")}, "give the number of a class"),
         ({"to": 12, "from_": "12"}, "nothing changes"),
         ({"map": "data/landuse.asc"}, "convert does not use map"),
         ({"percent": 5}, "no option landcover.percent"),
