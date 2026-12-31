@@ -12,7 +12,7 @@ from ..grid import Grid
 from ..terrain import TerrainMaps
 
 if TYPE_CHECKING:
-    from ..steps import MapInfo, Step
+    from ..steps import MapInfo, Step, Work
 
 
 @dataclass
@@ -56,6 +56,16 @@ class Recipe:
     def steps(self) -> tuple[Step, ...]:
         """The steps of this model after the common ones, for :mod:`..steps`."""
         return ()
+
+    #: What a change of the land cover does not do in this model, for :mod:`..landcover`.
+    landcover_limits: ClassVar[tuple[str, ...]] = ()
+    #: The model leaves out a cell when one of these maps is not above zero there.
+    landcover_active: ClassVar[tuple[str, ...]] = ()
+
+    def landcover_maps(self, work: Work, landuse: np.ndarray) -> dict[str, Grid]:
+        """Every map of the model that follows from the land use, made from ``landuse`` (numbers
+        of the model, NaN outside the catchment) and all else as it is in the project."""
+        raise NotImplementedError
 
     def map_info(self) -> dict[str, MapInfo]:
         """Title and unit of the maps of this model."""

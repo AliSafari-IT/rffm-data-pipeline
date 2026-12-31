@@ -113,6 +113,24 @@ class WetSpa(Recipe):
 
         return WETSPA_MAPS
 
+    landcover_active = ("rootdepth", "runoff_co")
+    landcover_limits = (
+        "Potential evapotranspiration does not follow the land cover: the series and its one "
+        "correction factor stay the same. Actual evapotranspiration only changes through root "
+        "depth, interception and the water that is stored.",
+        "Streams keep their course, size and roughness. Only the roughness of the land changes.",
+        "Soil properties and all calibrated parameters stay those of the present land cover.",
+        "Every cell gets the values of its class from the tables of the model. Nothing is "
+        "measured or calibrated for the new land cover.",
+        "The first soil moisture is a share of field capacity and root depth, so its depth in mm "
+        "differs between land covers. Leave out a warm-up period before you compare.",
+    )
+
+    def landcover_maps(self, work, landuse):
+        from .wetspa_steps import landcover_maps
+
+        return landcover_maps(work, landuse)
+
     def class_names(self, options: dict[str, Any], table_dirs: list[Path]) -> dict[str, dict]:
         tabs, _ = _project_tables(merge_options(options), table_dirs)
         columns = {"landuse": ("landuse_remap", "category", "cover"),

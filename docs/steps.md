@@ -59,6 +59,12 @@ names another one.
 WetSpa of rffm-wetspa makes its own averages from the maps, so it does not read these files. They
 are for looking, for the old programs and for other models.
 
+## Another land cover
+
+When the model is ready to run, `landcover_places` and `landcover` make alternatives to its land
+cover for a controlled experiment. They are no steps of the preparation and do not change the
+project. See [land-cover.md](land-cover.md).
+
 ## Basin data for every model
 
 `basin_data` writes one set of data that any model can start from, so that models can be compared
