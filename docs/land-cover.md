@@ -35,7 +35,7 @@ A change of a part of a class, such as 25 % of the grassland, is not possible ye
 |---|---|
 | `grids/` | every map of the model folder. The maps that follow from the land cover are new, the others are copies |
 | `landuse_before.asc`, `landuse.asc` | the land cover now and in the alternative, in the numbers of the model |
-| `landcover.json` | the choices, the subbasins that they led to, the transitions with cells and km², the average of each new map before and after, and the SHA-256 of every file (`format` `rffm-landcover`, `schema` 1) |
+| `landcover.json` | the choices, the subbasins that they led to, the transitions with cells and km², the average of each new map over the chosen cells before and after, and the SHA-256 of every file (`format` `rffm-landcover`, `schema` 1) |
 
 To run it, give its `grids/` folder to the model in place of its own maps. `grid_dir` in
 `landcover.json` is that folder, from the project folder. Use it as `inputs.grid_dir` in a run config

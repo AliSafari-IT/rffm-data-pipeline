@@ -66,6 +66,8 @@ KEYS = {
     "landcover.subbasins",
     "landcover.upstream",
 }
+#: No map has a class above this, and larger numbers do not fit in one.
+MAX_NUMBER = 2**31 - 1
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 _RANGE = re.compile(r"(\d{1,6})(?:-(\d{1,6}))?")
 
@@ -212,8 +214,10 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
         raise StepError(f"the method {method} does not use {', '.join(sorted(wrong))}")
     if method == "convert":
         to = given.get("to")
-        number = isinstance(to, int | float) and not isinstance(to, bool) and math.isfinite(to)
-        if not number or to != int(to) or to < 0:
+        whole = isinstance(to, int) and not isinstance(to, bool)
+        if isinstance(to, float) and math.isfinite(to):
+            whole = to == int(to)
+        if not whole or not 0 <= to <= MAX_NUMBER:
             raise StepError("New land cover: give the number of a class")
         recipe["from"] = _numbers(given.get("from"), "Land cover that changes")
         recipe["to"] = int(to)
