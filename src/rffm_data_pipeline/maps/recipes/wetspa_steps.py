@@ -9,6 +9,7 @@ import numpy as np
 
 from .. import tables, zones
 from ..basin_steps import main_station, subbasin_grid
+from ..grid import Grid
 from ..steps import Column, Made, MapInfo, Option, Step, StepError, Table, Work
 from . import wetspa as w
 
@@ -49,10 +50,29 @@ def _classes(work: Work, *names: str) -> list[tuple[np.ndarray, np.ndarray]]:
     """Per class map its whole numbers and where it has one; every number must be known."""
     options, _, folders = _options(work)
     maps = {name: work.class_map(name) for name in names}
+    return _known(maps, options, folders)
+
+
+def _known(
+    maps: dict[str, np.ndarray], options: dict[str, Any], folders: list[Path]
+) -> list[tuple[np.ndarray, np.ndarray]]:
     unknown = w.WetSpa().unknown_classes(maps.get("landuse"), maps.get("soil"), options, folders)
     if unknown:
         raise tables.TableError("; ".join(unknown))
-    return [(np.nan_to_num(maps[name]).astype(np.int64), ~np.isnan(maps[name])) for name in names]
+    return [(np.nan_to_num(m).astype(np.int64), ~np.isnan(m)) for m in maps.values()]
+
+
+def landcover_maps(work: Work, landuse: np.ndarray) -> dict[str, Grid]:
+    """The maps of the steps ``landuse``, ``runoff`` and ``routing`` for another land use."""
+    opts, tabs, folders = _options(work)
+    maps = {"landuse": landuse, "soil": work.class_map("soil")}
+    (cover, valid), (soil, soil_valid) = _known(maps, opts, folders)
+    lat = work.lattice
+    return {
+        **w.landuse_maps(cover, valid, lat, tabs),
+        **w.runoff_maps(cover, valid, soil, soil_valid, work.kept("slope"), lat, tabs, opts),
+        **w.routing_maps(work.terrain, cover, valid, tabs, opts)[0],
+    }
 
 
 def _soil(work: Work) -> Made:

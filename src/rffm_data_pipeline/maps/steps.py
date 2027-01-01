@@ -37,6 +37,7 @@ from .grid import NODATA, Grid, Lattice, read_ascii, write_ascii
 from .preview import preview
 from .recipes import get_recipe
 from .terrain import TerrainMaps, catchment, link_maps, load_base_map, stream_network
+from .translate import Translation
 
 SCHEMA = 1
 FORMAT = "rffm-map-step"
@@ -53,6 +54,8 @@ SERIES_SETTINGS = ("layout", "time_column", "time_format", "station_column", "va
                    "missing_values", "time_shift_hours", "timestamp")  # fmt: skip
 #: What every model of the project shares (:mod:`.basin_steps`), in the folder of the project.
 DATA_FOLDER = "basin-data"
+#: Alternatives to the land cover of the project (:mod:`.landcover`), a folder for each.
+LANDCOVER_FOLDER = "land-cover-alternatives"
 
 
 class StepError(ValueError):
@@ -331,11 +334,15 @@ class Work:
 
     def class_map(self, name: str) -> np.ndarray:
         """Land use or soil in the numbers of the model, NaN outside the catchment."""
-        from .pipeline import aligned, translated
-
         path = getattr(self.cfg, name)
         if path is None:
             raise StepError(f"no {name} map is chosen; choose it in the step Input maps")
+        return self.classes_of(path, name, self.cfg.translations())
+
+    def classes_of(self, path: Path, name: str, translations: dict[str, Translation]) -> np.ndarray:
+        """Any land-use or soil map, on the grid and in the numbers of the model."""
+        from .pipeline import aligned, translated
+
         try:
             grid = aligned(path, name, self.lattice, self.mask, self.cfg.crs, {}, self.cfg.strict)
         except RuntimeError:
@@ -343,7 +350,7 @@ class Work:
                 f"the {name} map is on another grid than the elevation map. Save it with the same "
                 "extent and cell size, or install GDAL for Python on this computer"
             ) from None
-        table = {k: t for k, t in self.cfg.translations().items() if k == name}
+        table = {k: t for k, t in translations.items() if k == name}
         pair = (grid, None) if name == "landuse" else (None, grid)
         grid = next(g for g in translated(*pair, self.mask, table) if g is not None)
         return np.where(self.mask, grid.as_float(), np.nan)
@@ -725,6 +732,8 @@ class Project:
         self.steps: dict[str, Step] = {s.name: s for s in steps}
         self.map_info = {**TERRAIN_MAPS, **recipe.map_info()}
         self.shown_tables: list[dict[str, Any]] = []
+        #: What :mod:`.landcover` tells the website besides maps and tables.
+        self.landcover: dict[str, Any] | None = None
 
     def step(self, name: str) -> Step:
         try:
@@ -894,7 +903,8 @@ class Project:
     def input_files(self) -> list[str]:
         """Files in the project that can be chosen as an input."""
         own = {self.config.output_dir.resolve(), (self.root / "run").resolve(),
-               (self.root / "forcing").resolve(), (self.root / DATA_FOLDER).resolve()}  # fmt: skip
+               (self.root / "forcing").resolve(), (self.root / DATA_FOLDER).resolve(),
+               (self.root / LANDCOVER_FOLDER).resolve()}  # fmt: skip
         return list_files(self.root, own)
 
     # Doing something
@@ -1025,7 +1035,7 @@ class Project:
 
 def answer(project: Project, step: str, previews: list[dict[str, Any]]) -> dict[str, Any]:
     """The results file of one step, which the website reads."""
-    return {
+    result = {
         "format": FORMAT,
         "schema": SCHEMA,
         "step": step,
@@ -1033,6 +1043,9 @@ def answer(project: Project, step: str, previews: list[dict[str, Any]]) -> dict[
         "previews": previews,
         "tables": project.shown_tables,
     }
+    if project.landcover is not None:
+        result["landcover"] = project.landcover
+    return result
 
 
 def list_files(root: Path, leave_out: set[Path] = frozenset()) -> list[str]:

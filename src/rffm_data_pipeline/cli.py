@@ -78,6 +78,7 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _step(args: argparse.Namespace) -> int:
+    from .maps import landcover
     from .maps.steps import Project, StepError, answer, new_project
 
     try:
@@ -95,6 +96,8 @@ def _step(args: argparse.Namespace) -> int:
             project = Project(args.project)
             if args.name == "look":
                 previews = project.look(args.map or [])
+            elif args.name in landcover.ACTIONS:
+                previews = landcover.ACTIONS[args.name](project, choices)
             else:
                 previews = project.run(args.name, choices)
     except (OSError, MemoryError, RuntimeError, ValueError) as problem:
@@ -612,7 +615,8 @@ def _step_parser(sub) -> None:
         "name",
         help="inputs, fill, flowdir, flowacc, outlet, streams, subcatchments, slope, thiessen, "
         "soil, landuse, runoff, routing, moisture, forcing, package; new: write a first "
-        "maps.toml; look: only list the steps, and show maps",
+        "maps.toml; look: only list the steps, and show maps; landcover_places and landcover: "
+        "make another land cover for the finished model (docs/land-cover.md)",
     )
     s.add_argument("--choices", help="JSON file with options, {'terrain.min_slope': 0.05}")
     s.add_argument("--map", action="append", help="look: a map to show (repeatable)")

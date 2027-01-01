@@ -75,6 +75,19 @@ def subbasin_grid(work: Work) -> tuple[np.ndarray, int]:
     return sheds, int(sheds.max())
 
 
+def subbasin_links(
+    work: Work, sheds: np.ndarray, n: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per subbasin the cell where its water leaves, the next subbasin (0: none), and the area
+    above that cell in km²."""
+    # The cell where the water leaves a subbasin has its largest accumulation.
+    leaves = zones.largest_cell(sheds, work.accumulation, n)
+    down = work.network.down[leaves]
+    follows = np.where(down >= 0, sheds.ravel()[down], 0)
+    upstream = (work.accumulation.ravel()[leaves] + 1) * work.lattice.cell_area / 1e6
+    return leaves, follows, upstream
+
+
 def main_station(work: Work, key: str, sheds: np.ndarray, n: int) -> np.ndarray:
     """The station with the most cells in each subbasin; the lowest number when two are equal."""
     if key not in work.cfg.stations:
@@ -100,11 +113,7 @@ def _subbasin_table(work: Work) -> Made:
     if (cells == 0).any():
         raise StepError("a subbasin has no cells; run the step Subcatchments again")
     area = cells * lat.cell_area / 1e6
-    # The cell where the water leaves a subbasin has its largest accumulation.
-    leaves = zones.largest_cell(sheds, work.accumulation, n)
-    down = net.down[leaves]
-    follows = np.where(down >= 0, sheds.ravel()[down], 0)
-    upstream = (work.accumulation.ravel()[leaves] + 1) * lat.cell_area / 1e6
+    leaves, follows, upstream = subbasin_links(work, sheds, n)
     low, high = zones.extremes(sheds, work.elevation, n)
     to_outlet = d8.flow_length(net, lat.cellsize)
     longest = zones.extremes(sheds, to_outlet, n)[1] - to_outlet.ravel()[leaves]
