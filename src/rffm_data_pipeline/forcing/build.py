@@ -38,6 +38,16 @@ class ForcingError(ValueError):
 
 
 @dataclass
+class DailyTemperature:
+    """The air temperatures that computed PET came from, and a change to put on them first."""
+
+    #: °C to add on each day, the same for every station.
+    shift: np.ndarray | None = None
+    #: Daily means per station (stations × days) as they were, filled by the calculation.
+    means: list[np.ndarray] = field(default_factory=list)
+
+
+@dataclass
 class ForcingResult:
     output_dir: Path
     tables: dict[str, Path]
@@ -171,10 +181,16 @@ def _steps_of(series: Series, opts, steps: Steps, how: str, where: str):
     return values, counts, interval
 
 
-def station_matrix(table: StationTable, steps: Steps, with_stations: bool = False):
+def station_matrix(
+    table: StationTable,
+    steps: Steps,
+    with_stations: bool = False,
+    temperature: DailyTemperature | None = None,
+):
     """Step values per column (columns × steps), column names and a report.
 
     With ``with_stations`` the station records (with coordinates) are returned too.
+    ``temperature`` is for PET that is computed: it takes the daily means, and can change them.
     """
     where = f"[forcing.{table.variable}]"
     if table.stations is not None:
@@ -218,7 +234,9 @@ def station_matrix(table: StationTable, steps: Steps, with_stations: bool = Fals
     for i, st in enumerate(stations):
         raw, qc_info = _checked(series[st.id], table, checked_as)
         if table.method:
-            values, interval, pet_info = pet_steps(table, st, raw, extremes, steps, where)
+            values, interval, pet_info = pet_steps(
+                table, st, raw, extremes, steps, where, temperature
+            )
             matrix[i] = values
             per_station.append(
                 {
@@ -369,6 +387,7 @@ def pet_steps(
     extremes: tuple[dict[str, Series], dict[str, Series]] | None,
     steps: Steps,
     where: str,
+    temperature: DailyTemperature | None = None,
 ) -> tuple[np.ndarray, int, dict[str, Any]]:
     """PET per model step for one station, computed from its air temperatures.
 
@@ -408,6 +427,12 @@ def pet_steps(
                 )
             tmin, _, _ = _steps_of(raw, table, days, "min", where)
             tmax, _, _ = _steps_of(raw, table, days, "max", where)
+    if temperature is not None:
+        temperature.means.append(tmean)
+        if temperature.shift is not None:
+            tmean, tmin, tmax = (
+                None if t is None else t + temperature.shift for t in (tmean, tmin, tmax)
+            )
     try:
         daily = pet.daily_pet(
             table.method, days.starts(), latitude, tmean, tmin, tmax, table.factor

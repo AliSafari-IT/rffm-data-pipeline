@@ -56,6 +56,8 @@ SERIES_SETTINGS = ("layout", "time_column", "time_format", "station_column", "va
 DATA_FOLDER = "basin-data"
 #: Alternatives to the land cover of the project (:mod:`.landcover`), a folder for each.
 LANDCOVER_FOLDER = "land-cover-alternatives"
+#: Alternatives to its weather (:mod:`.climate`), a folder for each.
+CLIMATE_FOLDER = "climate-alternatives"
 
 
 class StepError(ValueError):
@@ -734,6 +736,8 @@ class Project:
         self.shown_tables: list[dict[str, Any]] = []
         #: What :mod:`.landcover` tells the website besides maps and tables.
         self.landcover: dict[str, Any] | None = None
+        #: The same of :mod:`.climate`.
+        self.climate: dict[str, Any] | None = None
 
     def step(self, name: str) -> Step:
         try:
@@ -904,7 +908,8 @@ class Project:
         """Files in the project that can be chosen as an input."""
         own = {self.config.output_dir.resolve(), (self.root / "run").resolve(),
                (self.root / "forcing").resolve(), (self.root / DATA_FOLDER).resolve(),
-               (self.root / LANDCOVER_FOLDER).resolve()}  # fmt: skip
+               (self.root / LANDCOVER_FOLDER).resolve(),
+               (self.root / CLIMATE_FOLDER).resolve()}  # fmt: skip
         return list_files(self.root, own)
 
     # Doing something
@@ -1045,6 +1050,8 @@ def answer(project: Project, step: str, previews: list[dict[str, Any]]) -> dict[
     }
     if project.landcover is not None:
         result["landcover"] = project.landcover
+    if project.climate is not None:
+        result["climate"] = project.climate
     return result
 
 

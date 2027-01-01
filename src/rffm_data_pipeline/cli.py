@@ -78,7 +78,7 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _step(args: argparse.Namespace) -> int:
-    from .maps import landcover
+    from .maps import climate, landcover
     from .maps.steps import Project, StepError, answer, new_project
 
     try:
@@ -87,6 +87,7 @@ def _step(args: argparse.Namespace) -> int:
         raise ValueError(f"{args.choices} is not valid JSON ({problem})") from None
     if not isinstance(choices, dict):
         raise ValueError(f"{args.choices} must hold one JSON object")
+    actions = landcover.ACTIONS | climate.ACTIONS
     try:
         if args.name == "new":
             folder = Path(args.project)
@@ -96,8 +97,8 @@ def _step(args: argparse.Namespace) -> int:
             project = Project(args.project)
             if args.name == "look":
                 previews = project.look(args.map or [])
-            elif args.name in landcover.ACTIONS:
-                previews = landcover.ACTIONS[args.name](project, choices)
+            elif args.name in actions:
+                previews = actions[args.name](project, choices)
             else:
                 previews = project.run(args.name, choices)
     except (OSError, MemoryError, RuntimeError, ValueError) as problem:
@@ -616,7 +617,8 @@ def _step_parser(sub) -> None:
         help="inputs, fill, flowdir, flowacc, outlet, streams, subcatchments, slope, thiessen, "
         "soil, landuse, runoff, routing, moisture, forcing, package; new: write a first "
         "maps.toml; look: only list the steps, and show maps; landcover_places and landcover: "
-        "make another land cover for the finished model (docs/land-cover.md)",
+        "make another land cover for the finished model (docs/land-cover.md); climate_series and "
+        "climate: another weather (docs/climate.md)",
     )
     s.add_argument("--choices", help="JSON file with options, {'terrain.min_slope': 0.05}")
     s.add_argument("--map", action="append", help="look: a map to show (repeatable)")
