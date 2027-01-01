@@ -35,6 +35,7 @@ from .. import __version__
 from . import zones
 from .basin_steps import MAX_CLASSES, subbasin_grid, subbasin_links
 from .grid import NODATA, Grid, read_ascii, write_ascii
+from .landcover_share import OF, RULES, check_percent, check_seed, choose
 from .steps import (
     LANDCOVER_FOLDER,
     Column,
@@ -55,12 +56,21 @@ LAST_STEP = "package"
 MAX_ALTERNATIVES = 200
 MAX_SUBBASINS = 20_000
 
-METHODS = ("convert", "map")
+#: What each method needs besides the name and the subbasins.
+METHODS = {
+    "convert": {"from", "to"},
+    "share": {"from", "to", "percent", "percent_of", "rule", "seed"},
+    "map": {"map", "translate"},
+}
 KEYS = {
     "landcover.name",
     "landcover.method",
     "landcover.from",
     "landcover.to",
+    "landcover.percent",
+    "landcover.percent_of",
+    "landcover.rule",
+    "landcover.seed",
     "landcover.map",
     "landcover.translate",
     "landcover.subbasins",
@@ -123,6 +133,7 @@ def places(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
         "all_classes": [{"number": c, "name": text} for c, text in sorted(names.items())],
         "outlets": [int(s) + 1 for s in np.flatnonzero(follows == 0)],
         "gauges": gauges,
+        "methods": list(METHODS),
         "translations": ["project", "none", *READY],
         "alternatives": alternatives(project),
         "limitations": list(project.recipe.landcover_limits),
@@ -142,7 +153,7 @@ def make(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
     chosen = _selection(recipe, follows, n)
     before = work.class_map("landuse")
     inside = np.isin(sheds, chosen) & ~np.isnan(before)
-    after, source, notes = _changed_cover(work, recipe, before, inside)
+    after, source, notes, share = _changed_cover(work, recipe, before, inside)
 
     changed = inside & (after != before)
     if not changed.any():
@@ -165,6 +176,7 @@ def make(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
             "recipe": recipe, "identity": identity, "chosen": chosen, "source": source,
             "notes": notes, "before": before, "after": after, "changed": changed,
             "sheds": sheds, "inside": inside, "package": package, "new": maps,
+            "share": share,
         })  # fmt: skip
     _show(project, manifest)
     project.map_info |= MAPS
@@ -197,7 +209,7 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
             "Name: give 1 to 40 small letters, digits, _ or -, and begin with a letter or digit"
         )
     method = given.get("method")
-    if method not in METHODS:
+    if not isinstance(method, str) or method not in METHODS:
         raise StepError(f"Method: choose one of {', '.join(METHODS)}")
     upstream = given.get("upstream", False)
     if not isinstance(upstream, bool):
@@ -208,11 +220,10 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
         "subbasins": _numbers(given.get("subbasins"), "Subbasins"),
         "upstream": upstream,
     }
-    for_method = {"convert": {"from", "to"}, "map": {"map", "translate"}}
-    wrong = set(given) & for_method[next(m for m in METHODS if m != method)]
+    wrong = set(given) & set().union(*METHODS.values()) - METHODS[method]
     if wrong:
         raise StepError(f"the method {method} does not use {', '.join(sorted(wrong))}")
-    if method == "convert":
+    if method in ("convert", "share"):
         to = given.get("to")
         whole = isinstance(to, int) and not isinstance(to, bool)
         if isinstance(to, float) and math.isfinite(to):
@@ -221,7 +232,7 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
             raise StepError("New land cover: give the number of a class")
         recipe["from"] = _numbers(given.get("from"), "Land cover that changes")
         recipe["to"] = int(to)
-        return recipe
+        return recipe | (_share(given) if method == "share" else {})
     path = given.get("map")
     if not isinstance(path, str) or not path.strip():
         raise StepError("Second land-cover map: choose a file")
@@ -231,6 +242,21 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
         raise StepError(f"Numbers in the second map: choose project, none, {', '.join(READY)}")
     recipe["map"], recipe["translate"] = path, translate
     return recipe
+
+
+def _share(given: dict[str, Any]) -> dict[str, Any]:
+    share: dict[str, Any] = {"percent": check_percent(given.get("percent"))}
+    share["percent_of"] = given.get("percent_of", "class")
+    if share["percent_of"] not in OF:
+        raise StepError(f"Percentage of: choose one of {', '.join(OF)}")
+    share["rule"] = given.get("rule")
+    if share["rule"] not in RULES:
+        raise StepError(f"Rule: choose one of {', '.join(RULES)}")
+    if share["rule"] == "random":
+        share["seed"] = check_seed(given.get("seed"))
+    elif "seed" in given:
+        raise StepError("Seed: only the rule random has one")
+    return share
 
 
 def _numbers(value: Any, label: str) -> list[int] | str:
@@ -273,11 +299,12 @@ def _selection(recipe: dict[str, Any], follows: np.ndarray, n: int) -> list[int]
 
 def _changed_cover(
     work: Work, recipe: dict[str, Any], before: np.ndarray, inside: np.ndarray
-) -> tuple[np.ndarray, dict[str, Any], list[str]]:
-    """The new land cover, the files it came from, and notes for the person."""
+) -> tuple[np.ndarray, dict[str, Any], list[str], dict[str, Any] | None]:
+    """The new land cover, the files it came from, notes for the person, and for a share how
+    many cells it is."""
     project = work.project
     source: dict[str, Any] = {"landuse": _file(project, project.config.landuse)}
-    if recipe["method"] == "convert":
+    if recipe["method"] in ("convert", "share"):
         known = _class_names(project)
         if known and recipe["to"] not in known:
             raise StepError(f"New land cover: the model has no class {recipe['to']}")
@@ -288,7 +315,11 @@ def _changed_cover(
                 f"Land cover that changes: the chosen subbasins have no class "
                 f"{', '.join(map(str, absent[:5]))}"
             )
-        return np.where(hit, recipe["to"], before), source, []
+        notes, share = [], None
+        if recipe["method"] == "share":
+            can = hit & (before != recipe["to"])
+            hit, share, notes = choose(work, recipe, before, inside, can)
+        return np.where(hit, recipe["to"], before), source, notes, share
 
     path = inside_project(project.root, recipe["map"], "Second land-cover map")
     translate = recipe["translate"]
@@ -313,7 +344,7 @@ def _changed_cover(
             f"{extra:,} cells without land cover in the present map stay empty, so that both "
             "models have the same cells"
         )
-    return np.where(inside, other, before), source, notes
+    return np.where(inside, other, before), source, notes, None
 
 
 # --- The model it starts from ------------------------------------------------------------
@@ -477,6 +508,7 @@ def _manifest(
             "percent_of_catchment": _percent(changed.sum(), total),
             "subbasins": [int(s) for s in np.unique(sheds[changed])],
         },
+        **({"share": made["share"]} if made["share"] else {}),
         "transitions": [
             {"from": int(a), "to": int(b), "cells": int(c), "area_km2": _km2(c, lat)}
             for (a, b), c in zip(pairs.T, sizes, strict=True)
