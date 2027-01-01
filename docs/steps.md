@@ -64,6 +64,8 @@ are for looking, for the old programs and for other models.
 When the model is ready to run, `landcover_places` and `landcover` make alternatives to its land
 cover for a controlled experiment. They are no steps of the preparation and do not change the
 project. See [land-cover.md](land-cover.md).
+`climate_series` and `climate` do the same for its rainfall, temperature and evapotranspiration. See
+[climate.md](climate.md).
 
 ## Basin data for every model
 
