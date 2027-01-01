@@ -60,7 +60,9 @@ def choose(
     exact = Fraction(str(recipe["percent"])) * whole / 100
     count = math.floor(exact + Fraction(1, 2))
     if count > eligible:
-        most = math.floor(Fraction(eligible * 10_000, whole)) / 100
+        # The last one with six decimals that is not rounded up to one cell more.
+        millionths = math.ceil(Fraction(2 * eligible + 1, 2 * whole) * 100 * 10**6) - 1
+        most = f"{Decimal(millionths).scaleb(-6).normalize():f}"
         raise StepError(
             f"Percentage: {recipe['percent']} % is {count:,} cells, but only {eligible:,} cells of "
             f"the chosen subbasins can change. The most is {most} %"
@@ -90,8 +92,8 @@ def choose(
     notes = []
     if told["equal_taken"] < told["equal_cells"]:
         notes.append(
-            f"{told['equal_cells']:,} cells are equal for the rule at its end, and "
-            f"{told['equal_taken']:,} of them change: the northernmost first, then the "
+            f"{recipe['name']}: {told['equal_cells']:,} cells are equal for the rule at its end, "
+            f"and {told['equal_taken']:,} of them change: the northernmost first, then the "
             "westernmost"
         )
     return chosen, told, notes

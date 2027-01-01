@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import shutil
 
 import numpy as np
@@ -241,10 +242,15 @@ def test_what_the_percentage_is_of(basin):
     assert of_basin["share"]["of_cells"] == 4578
     assert of_basin["share"]["cells"] == 46  # of 45.78
     eligible = of_basin["share"]["eligible_cells"]
-    with pytest.raises(StepError, match=f"only {eligible:,} cells .* The most is"):
+    with pytest.raises(StepError, match=f"only {eligible:,} cells .* The most is") as refused:
         share(basin, name="d", percent=99, percent_of="basin")
+    most = float(re.search(r"The most is ([\d.]+) %", str(refused.value))[1])
+    made, _, _ = share(basin, name="d", percent=most, percent_of="basin")
+    assert made["share"]["cells"] == eligible
+    with pytest.raises(StepError, match="The most is"):
+        share(basin, name="e", percent=round(most + 1e-6, 6), percent_of="basin")
     with pytest.raises(StepError, match="less than half a cell"):
-        share(basin, name="d", percent=0.000001)
+        share(basin, name="e", percent=0.000001)
 
 
 def test_equal_cells_are_told(basin):
@@ -348,6 +354,7 @@ def test_numbers_of_the_second_map(basin):
         ({"name": "../town"}, "Name: give 1 to 40"),
         ({"name": "Town"}, "Name: give 1 to 40"),
         ({"method": "percent"}, "choose one of convert, share, map"),
+        ({"method": []}, "choose one of convert, share, map"),
         ({"subbasins": "9"}, "there is no 9; they go from 1 to 8"),
         ({"subbasins": "x"}, "give numbers such as"),
         ({"subbasins": ""}, "give numbers such as"),

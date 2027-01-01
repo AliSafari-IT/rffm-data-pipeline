@@ -209,7 +209,7 @@ def check_choices(project: Project, choices: dict[str, Any]) -> dict[str, Any]:
             "Name: give 1 to 40 small letters, digits, _ or -, and begin with a letter or digit"
         )
     method = given.get("method")
-    if method not in METHODS:
+    if not isinstance(method, str) or method not in METHODS:
         raise StepError(f"Method: choose one of {', '.join(METHODS)}")
     upstream = given.get("upstream", False)
     if not isinstance(upstream, bool):
