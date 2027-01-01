@@ -146,7 +146,12 @@ def make(project: Project, choices: dict[str, Any]) -> list[dict[str, Any]]:
     recipe = check_choices(choices)
     weather = _weather(project)
     plan = _plan(weather, recipe)
-    same = {"recipe": recipe, "tables": weather.hashes, "new": plan.contents()}
+    same = {
+        "recipe": recipe,
+        "tables": weather.hashes,
+        "weights": weather.weights(),
+        "new": plan.contents(),
+    }
     identity = hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()
     out = project.root / CLIMATE_FOLDER / recipe["name"]
     if out.exists() or out.is_symlink():
@@ -329,20 +334,40 @@ class Weather:
         file = self.files.get("temp_file", "tables/T.txt")
         if file in hashes:
             self.temperature = self._read("temp_file", "t", file)
-            sums = np.bincount(self.day, weights=self.temperature.mean())
-            self.daily = sums / np.bincount(self.day)
+            self.daily = self.per_day(self.temperature.mean())
             self.temperature_from = "table"
         elif self.pet_table.method:
             found = DailyTemperature()
             self.rebuilt_pet(found)
             means = np.stack(found.means)
             known = np.isfinite(means)
+            # A station without any temperature has its PET from a neighbour, and counts in no mean.
+            some = known.any(axis=1)
+            if not some.any():
+                return
+            means, known, weights = means[some], known[some], self.pet.weights[some]
+            total = weights.sum()
+            weights = weights / total if total else np.full(len(means), 1 / len(means))
             axis = np.arange(means.shape[1])
             for row, has in zip(means, known, strict=True):
                 row[~has] = np.interp(axis[~has], axis[has], row[has])
-            self.daily = self.pet.weights @ means
+            self.daily = weights @ means
             self.filled = (~known).any(axis=0).astype(float)
             self.temperature_from = "pet"
+
+    def per_day(self, steps: np.ndarray) -> np.ndarray:
+        return np.bincount(self.day, weights=steps) / np.bincount(self.day)
+
+    def decimals(self, key: str, variable: str) -> int:
+        """Of a table as the project writes it."""
+        name = Path(self.files[key]).name
+        digits = {t.file: t.decimals for t in self.config.tables}
+        return digits.get(name, VARIABLES[variable].decimals)
+
+    def weights(self) -> dict[str, list[float]]:
+        """They decide the means of the basin, and so the trends, but are in no table."""
+        parts = {"P": self.precipitation, "PET": self.pet, "T": self.temperature}
+        return {k: part.weights.tolist() for k, part in parts.items() if part is not None}
 
     def rebuilt_pet(self, temperature: DailyTemperature) -> np.ndarray:
         """PET of the project from its raw temperatures, with a change on them."""
@@ -406,7 +431,7 @@ class Weather:
         warm = None
         if self.daily is not None:
             days = self._daily_years() - first
-            daily = self.daily if new is None else self.daily + new.daily_shift
+            daily = self.daily if new is None else new.daily
             warm = np.bincount(days, weights=daily) / np.bincount(days)
         return [
             {
@@ -427,7 +452,7 @@ class Weather:
         pet = self.pet.mean(new.pet if new else None)
         warm = None
         if self.daily is not None:
-            warm = (self.daily if new is None else self.daily + new.daily_shift)[self.day]
+            warm = (self.daily if new is None else new.daily)[self.day]
         out = []
         for m in range(12):
             here = self.month == m
@@ -516,7 +541,7 @@ class Plan:
 
     factor: np.ndarray  # of the rainfall, per step
     shift: np.ndarray  # °C per step
-    daily_shift: np.ndarray  # °C per day
+    daily: np.ndarray | None  # °C per day, mean of the basin, as the tables have it
     precipitation: np.ndarray
     pet: np.ndarray
     temperature: np.ndarray | None  # only when the model reads it
@@ -549,17 +574,22 @@ def _plan(weather: Weather, recipe: dict[str, Any]) -> Plan:
             "the project has no air temperatures, so evapotranspiration cannot follow them. Give "
             "its change as a percentage, or leave it unchanged"
         )
-    rain = _scaled(weather.precipitation.values, factor, VARIABLES["precipitation"].decimals)
+    digits = weather.decimals("precip_file", "precipitation")
+    rain = _scaled(weather.precipitation.values, factor, digits)
     pet, pet_factors = _new_pet(weather, recipe, daily_shift, notes)
     temperature = None
+    daily = None if weather.daily is None else weather.daily + daily_shift
+    felt = False  # in what the model reads
     if "temp_file" in weather.files:
         values = weather.temperature.values
-        temperature = np.round(values + shift, VARIABLES["temperature"].decimals) if warmer else (
-            values)  # fmt: skip
+        digits = weather.decimals("temp_file", "temperature")
+        temperature = np.where(shift == 0, values, np.round(values + shift, digits))
+        daily = weather.per_day(weather.temperature.mean(temperature))
+        felt = bool((temperature != values).any())
     changed = (
         (rain != weather.precipitation.values).any()
         or (pet != weather.pet.values).any()
-        or (weather.snow and warmer)
+        or (weather.snow and felt)
     )
     if not changed:
         raise StepError(
@@ -567,8 +597,9 @@ def _plan(weather: Weather, recipe: dict[str, Any]) -> Plan:
             + (
                 "This model has no snow, so temperature only works through evapotranspiration: "
                 "choose how that follows"
-                if warmer
-                else "Give a change that is not zero"
+                if warmer and not weather.snow
+                else "Give a change that is not zero, and not too small for the decimals of the "
+                "tables"
             )
         )
     if warmer and recipe["pet"] == "unchanged":
@@ -582,7 +613,7 @@ def _plan(weather: Weather, recipe: dict[str, Any]) -> Plan:
             "evapotranspiration"
         )
     return Plan(
-        factor, shift, daily_shift, rain, pet, temperature, used, pet_factors, notes
+        factor, shift, daily, rain, pet, temperature, used, pet_factors, notes
     )  # fmt: skip
 
 
@@ -715,7 +746,6 @@ def _write(
     """Make the files beside their place, and move them there when all are right."""
     out.parent.mkdir(parents=True, exist_ok=True)
     labels = weather.steps.labels(weather.config.label)
-    decimals = {t.file: t.decimals for t in weather.config.tables}
     parts = [
         ("precip_file", "precipitation", weather.precipitation, plan.precipitation),
         ("pet_file", "pet", weather.pet, plan.pet),
@@ -730,7 +760,7 @@ def _write(
                 continue
             file = Path(old.file).name
             names = [str(i + 1) for i in range(new.shape[0])]
-            digits = decimals.get(file, VARIABLES[variable].decimals)
+            digits = weather.decimals(key, variable)
             again = write_station_table(
                 Path(temporary) / "again" / file, labels, old.values, names, digits
             )
@@ -848,7 +878,7 @@ def _totals(weather: Weather, plan: Plan) -> list[dict[str, Any]]:
             }
         )
     if weather.daily is not None:
-        before, after = weather.daily.mean(), (weather.daily + plan.daily_shift).mean()
+        before, after = weather.daily.mean(), plan.daily.mean()
         found.append(
             {
                 "variable": "temperature",

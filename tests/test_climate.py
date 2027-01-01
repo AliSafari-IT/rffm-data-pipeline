@@ -318,8 +318,8 @@ def test_temperature_without_its_trend_has_no_slope_left(snowy):
     after = np.array([y["temperature_after"] for y in manifest["years"]])
     before = np.array([y["temperature_before"] for y in manifest["years"]])
     assert np.polyfit(YEARS, before, 1)[0] == pytest.approx(0.1, abs=0.03)
-    assert np.polyfit(YEARS, after, 1)[0] == pytest.approx(0, abs=1e-6)
-    assert after[0] == pytest.approx(before[0], abs=1e-5)
+    assert np.polyfit(YEARS, after, 1)[0] == pytest.approx(0, abs=1e-3)  # two decimals
+    assert after[0] == pytest.approx(before[0], abs=0.006)
     old, new = both(snowy, out, "T.txt")
     moved = (new - old)[years_of(snowy) == 2012]
     assert np.ptp(moved) < 0.011  # one shift for the year, in the digits of the table
@@ -502,3 +502,62 @@ def test_the_command_line_writes_the_answer(basin, tmp_path):
     assert told["climate"]["manifest"]["name"] == "wet" and told["previews"] == []
     assert [t["name"] for t in told["tables"]] == ["climate_change", "climate_years"]
     assert len(told["tables"][1]["rows"]) == 12
+
+
+@pytest.fixture(scope="module")
+def rough(tmp_path_factory):
+    """The rainfall table has whole millimetres."""
+    part = "[forcing.precipitation]\n"
+    return basin_with(
+        tmp_path_factory.mktemp("rough") / "basin", FORCING.replace(part, part + "decimals = 0\n")
+    )
+
+
+def test_a_change_that_the_table_cannot_hold_is_refused(rough, snowy):
+    """The plan has the decimals of the files, so it cannot tell of a change that is not there."""
+    with pytest.raises(StepError, match="not too small for the decimals"):
+        make(rough, precipitation=0.1)
+    with pytest.raises(StepError, match="not too small for the decimals"):
+        make(snowy, WARM, temperature=0.000001, pet="unchanged")
+
+
+def test_the_mean_change_is_that_of_the_files(rough, snowy, tmp_path):
+    folder = shutil.copytree(rough, tmp_path / "rough")
+    told, out = make(folder, precipitation=5)
+    old, new = both(folder, out, "P.txt")
+    assert np.array_equal(new, np.round(new)) and told["tables"][0]["changed"] == (old != new).sum()
+    weights = climate._weather(Project(folder)).precipitation.weights
+    [rain] = [c for c in told["change"] if c["variable"] == "precipitation"]
+    assert rain["percent"] == pytest.approx(100 * ((new - old) @ weights).sum()
+                                            / (old @ weights).sum(), abs=1e-3)  # fmt: skip
+    folder = shutil.copytree(snowy, tmp_path / "snowy")
+    told, _ = make(folder, WARM, name="little", temperature=0.014, pet="unchanged")
+    [warm] = [c for c in told["change"] if c["variable"] == "temperature"]
+    assert warm["difference"] == pytest.approx(0.01, abs=1e-6)
+
+
+def test_other_weights_make_another_alternative(basin, monkeypatch):
+    """The means and trends come from the weights of the stations, which are in no table."""
+    make(basin)
+    equal = lambda self, station, columns: (np.full(columns, 1 / columns), "other")  # noqa: E731
+    monkeypatch.setattr(climate.Weather, "_weights", equal)
+    with pytest.raises(StepError, match="wet"):
+        make(basin)
+
+
+def test_a_station_without_any_temperature(computed, tmp_path):
+    """Its evapotranspiration is that of a neighbour, and other alternatives stay possible."""
+    folder = shutil.copytree(computed, tmp_path / "basin")
+    file = folder / "series/t.csv"
+    rows = [line.split(",") for line in file.read_text().splitlines()]
+    file.write_text("".join(f"{r[0]},{r[1]},{r[2] if n == 0 else ''}\n"
+                            for n, r in enumerate(rows)))  # fmt: skip
+    for name in list(Project(folder).steps):
+        Project(folder).run(name)
+    project = Project(folder)
+    climate.series(project, {})
+    assert project.climate["trends"]["temperature"]["years"] == 12
+    told, _ = make(folder)
+    assert [t["input"] for t in told["tables"]] == ["precip_file"]
+    told, _ = make(folder, WARM, pet="recompute")
+    assert [t["input"] for t in told["tables"]] == ["pet_file"]

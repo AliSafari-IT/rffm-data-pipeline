@@ -54,7 +54,10 @@ From the calendar years that the record covers whole, at least 10:
    shift `L(r) - L(year)`. Each calendar year has one value, for all stations.
 
 Years before or after the whole ones get the line too. The year of reference keeps its own days. After
-that the yearly temperature has no slope left. A factor leaves a very small slope in the rainfall.
+that the yearly temperature has no slope left but that of rounding. A factor leaves a very small slope in the rainfall.
+
+All new values have the decimals of the tables of the project, and the means before and after are
+those of the files. A change that is too small for these decimals is refused.
 
 The program tells beside it, for you to judge:
 
