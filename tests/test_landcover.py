@@ -10,6 +10,7 @@ import pytest
 from rffm_data_pipeline import cli
 from rffm_data_pipeline.maps import landcover
 from rffm_data_pipeline.maps.grid import read_ascii, write_ascii
+from rffm_data_pipeline.maps.landcover_share import squared_distance
 from rffm_data_pipeline.maps.steps import Project, StepError, answer
 from rffm_data_pipeline.maps.synthetic import write_basin
 
@@ -19,6 +20,7 @@ NINE = {
     "t0_h", "delta_h", "t0_s", "delta_s",
 }  # fmt: skip
 TOWN = 13
+FIRST_RANDOM_CELLS = [[30, 19], [30, 21], [30, 24]]  # seed 7
 CONVERT = {
     "landcover.name": "town",
     "landcover.method": "convert",
@@ -171,6 +173,132 @@ def test_a_damaged_alternative_is_not_listed(basin, field):
     assert landcover.alternatives(Project(basin)) == []
 
 
+def share(folder, **choices):
+    given = {"method": "share", "percent": 25, "rule": "random", "seed": 7} | choices
+    return make(folder, **given)
+
+
+def cells(out):
+    before = read_ascii(out / "landuse_before.asc", "int").data
+    return before != read_ascii(out / "landuse.asc", "int").data
+
+
+def test_a_share_of_a_class(basin):
+    whole = cells(make(basin, name="whole")[1])
+    for rule in ("nearest", "flattest", "random"):
+        seed = 7 if rule == "random" else ...
+        small, out, _ = share(basin, name=f"{rule}1", rule=rule, seed=seed)
+        few = cells(out)
+        large, out, _ = share(basin, name=f"{rule}2", rule=rule, seed=seed, percent=62.5)
+        many = cells(out)
+        told = small["share"]
+        assert told["of_cells"] == told["eligible_cells"] == whole.sum()
+        assert told["asked_cells"] == 0.25 * whole.sum()
+        assert told["cells"] == few.sum() == small["change"]["cells"] == int(whole.sum() / 4 + 0.5)
+        assert told["achieved_percent"] == pytest.approx(100 * few.sum() / whole.sum())
+        assert large["share"]["cells"] == many.sum()
+        assert not (few & ~many).any() and not (many & ~whole).any()  # a part of the larger one
+        assert small["recipe"].get("seed") == (7 if rule == "random" else None)
+
+
+def test_the_rules_take_the_right_cells(basin):
+    can = cells(make(basin, name="whole")[1])
+    before = read_ascii(basin / "land-cover-alternatives/whole/landuse_before.asc", "int").data
+
+    flat = cells(share(basin, name="flat", rule="flattest", seed=...)[1])
+    slope = read_ascii(basin / "run" / "grids" / "slope.asc").data
+    assert slope[flat].max() <= slope[can & ~flat].min()
+
+    near = cells(share(basin, name="near", rule="nearest", to=12, from_="10", seed=...)[1])
+    places = np.argwhere(before == 12)
+    left = np.argwhere((before == 10) & can & ~near)
+
+    def distance(cells_):
+        return ((cells_[:, None] - places[None]) ** 2).sum(-1).min(1)
+
+    assert distance(np.argwhere(near)).max() <= distance(left).min()
+
+
+def test_the_seed_decides_where(basin):
+    first, one, _ = share(basin, name="one")
+    again, _, _ = share(basin, name="one")
+    _, same, _ = share(basin, name="same")
+    _, two, _ = share(basin, name="two", seed=8)
+    assert again == first
+    assert (cells(one) == cells(same)).all()
+    assert (cells(one) != cells(two)).any() and cells(one).sum() == cells(two).sum()
+    # These cells must be the same on every computer and with every version of Python.
+    assert np.argwhere(cells(one))[:3].tolist() == FIRST_RANDOM_CELLS
+
+
+def test_what_the_percentage_is_of(basin):
+    of_class, _, _ = share(basin, name="a", percent=10)
+    of_subbasins, _, _ = share(basin, name="b", percent=10, percent_of="subbasins")
+    of_basin, _, _ = share(basin, name="c", percent=1, percent_of="basin")
+    assert of_class["recipe"]["percent_of"] == "class"
+    assert of_subbasins["share"]["of_cells"] == of_subbasins["selection"]["cells"]
+    assert of_subbasins["change"]["percent_of_selection"] == pytest.approx(10, abs=0.2)
+    assert of_basin["share"]["of_cells"] == 4578
+    assert of_basin["share"]["cells"] == 46  # of 45.78
+    eligible = of_basin["share"]["eligible_cells"]
+    with pytest.raises(StepError, match=f"only {eligible:,} cells .* The most is"):
+        share(basin, name="d", percent=99, percent_of="basin")
+    with pytest.raises(StepError, match="less than half a cell"):
+        share(basin, name="d", percent=0.000001)
+
+
+def test_equal_cells_are_told(basin):
+    made, _, _ = share(basin, name="near", rule="nearest", seed=..., percent=30)
+    told = made["share"]
+    assert 1 <= told["equal_taken"] <= told["equal_cells"]
+    assert any("equal for the rule" in n for n in made["notes"]) == (
+        told["equal_taken"] < told["equal_cells"]
+    )
+
+
+def test_distance():
+    draw = np.random.default_rng(1)
+    for shape in ((1, 9), (9, 1), (17, 23)):
+        there = draw.random(shape) < 0.05
+        there[0, -1] = True
+        where = ~there
+        places = np.argwhere(there)
+        slow = ((np.argwhere(where)[:, None] - places[None]) ** 2).sum(-1).min(1)
+        assert (squared_distance(there, where) == slow).all()
+        few = squared_distance(there, where, 5)
+        cut = np.sort(slow)[:5].max()
+        assert (few[slow <= cut] == slow[slow <= cut]).all() and (few[slow > cut] > cut).all()
+
+
+@pytest.mark.parametrize(
+    ("choices", "message"),
+    [
+        ({"percent": ...}, "Percentage: give a number"),
+        ({"percent": 0}, "Percentage: give a number"),
+        ({"percent": 100.5}, "Percentage: give a number"),
+        ({"percent": float("nan")}, "Percentage: give a number"),
+        ({"percent": True}, "Percentage: give a number"),
+        ({"percent": "25"}, "Percentage: give a number"),
+        ({"percent": 10**400}, "Percentage: give a number"),
+        ({"percent_of": "town"}, "Percentage of: choose one of"),
+        ({"rule": "steepest"}, "Rule: choose one of"),
+        ({"rule": ...}, "Rule: choose one of"),
+        ({"seed": ...}, "Seed: give a whole number"),
+        ({"seed": -1}, "Seed: give a whole number"),
+        ({"seed": 1.5}, "Seed: give a whole number"),
+        ({"rule": "flattest"}, "only the rule random has one"),
+        ({"map": "data/landuse.asc"}, "share does not use map"),
+        ({"rule": "nearest", "seed": ..., "to": 5}, "none is the nearest"),
+        ({"from_": "13"}, "have no class 13|every chosen cell has the new land cover"),
+        ({"method": "convert"}, "convert does not use"),
+    ],
+)
+def test_wrong_shares(finished, choices, message):
+    with pytest.raises(StepError, match=message):
+        share(finished, **choices)
+    assert not (finished / "land-cover-alternatives").exists()
+
+
 def test_subbasins_above(basin):
     manifest, _, _ = make(basin, subbasins="4", upstream=True, from_="all")
     assert manifest["selection"]["subbasins"] == [2, 3, 4]
@@ -219,7 +347,7 @@ def test_numbers_of_the_second_map(basin):
     [
         ({"name": "../town"}, "Name: give 1 to 40"),
         ({"name": "Town"}, "Name: give 1 to 40"),
-        ({"method": "percent"}, "choose one of convert, map"),
+        ({"method": "percent"}, "choose one of convert, share, map"),
         ({"subbasins": "9"}, "there is no 9; they go from 1 to 8"),
         ({"subbasins": "x"}, "give numbers such as"),
         ({"subbasins": ""}, "give numbers such as"),
@@ -235,7 +363,8 @@ def test_numbers_of_the_second_map(basin):
         ({"to": -1}, "give the number of a class"),
         ({"to": 12, "from_": "12"}, "nothing changes"),
         ({"map": "data/landuse.asc"}, "convert does not use map"),
-        ({"percent": 5}, "no option landcover.percent"),
+        ({"percent": 5}, "convert does not use percent"),
+        ({"draws": 5}, "no option landcover.draws"),
     ],
 )
 def test_wrong_choices(finished, choices, message):
